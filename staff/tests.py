@@ -6,13 +6,16 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib import messages
 from django.contrib.messages import get_messages
+from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db import IntegrityError
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
+from django.template.loader import render_to_string
 from django.urls import reverse
 
 from accounts.models import Profile
-from frendj.models import Distractor, Module, Phrase, Translation
+from frendj.models import Distractor, Module, Phrase, Translation, UserPhraseStrength
 
 
 class PhraseCsvTestViewTests(TestCase):
@@ -290,13 +293,13 @@ class DistractorCsvTestViewTests(TestCase):
 
 class PhraseCsvImportViewTests(TestCase):
     def setUp(self):
-        user = get_user_model().objects.create_superuser(
+        self.user = get_user_model().objects.create_superuser(
             username="admin",
             email="admin@example.com",
             password="password",
         )
-        Profile.objects.create(user=user, name="Admin")
-        self.client.force_login(user)
+        Profile.objects.create(user=self.user, name="Admin")
+        self.client.force_login(self.user)
 
     def get_csv(self, csv_content):
         with TemporaryDirectory() as temp_dir:
@@ -325,21 +328,45 @@ class PhraseCsvImportViewTests(TestCase):
 
         response = self.get_csv(
             "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{edited.id},Greetings,bonjour!,French,"[""hello"", ""salut""]"\n'
-            ',Basics,nouveau,French,"[""welcome""]"\n'
+            f'{edited.id},Greetings,Bonjour!,French,"[""hello"", ""salut""]"\n'
+            ',Basics,Nouveau,French,"[""welcome""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "staff/phrase_import.html")
         self.assertEqual(response.context["stored_phrase_count"], 2)
         self.assertEqual(response.context["total_added"], 1)
-        self.assertEqual(response.context["added_phrases"], [("nouveau", "French")])
+        self.assertEqual(response.context["added_phrases"], [("Nouveau", "French")])
         self.assertEqual(response.context["phrases_edited"], 1)
         self.assertEqual(response.context["total_edits"], 3)
         self.assertEqual(response.context["total_deletions"], 1)
         self.assertEqual(response.context["phrases_to_be_deleted"], [deleted])
         self.assertContains(response, "The following 1 phrases will be deleted")
+        self.assertContains(response, "change phrase) -&gt; Bonjour!")
         self.assertContains(response, "Total changes that will be made: 3")
+
+    def test_get_preserves_phrase_case_and_ignores_module_case_only_differences(self):
+        module = Module.objects.create(name="Basics")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="Bonjour",
+            module=module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="Hello",
+            phrase=phrase,
+        )
+
+        response = self.get_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},BASICS,Bonjour,French,"[""Hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["total_edits"], 0)
+        self.assertEqual(response.context["phrases_edited"], 0)
+        self.assertContains(response, "Nothing to change")
 
     def test_get_renders_redirect_notice_for_empty_or_invalid_csv(self):
         csv_files = (
@@ -364,6 +391,182 @@ class PhraseCsvImportViewTests(TestCase):
                     response,
                     f'content="5;url={reverse("staff:phrase_csv_test")}"',
                 )
+
+    def test_post_redirects_with_visible_integrity_error_message(self):
+        module = Module.objects.create(name="Basics")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        UserPhraseStrength.objects.create(user=self.user, phrase=phrase)
+        Translation.objects.create(
+            language="English",
+            translation="old",
+            phrase=phrase,
+        )
+        csv_content = (
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "phrases.csv"
+            csv_path.write_text(csv_content, encoding="utf-8")
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch.object(
+                    Translation.objects,
+                    "create",
+                    side_effect=IntegrityError("simulated conflict"),
+                ),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+
+        self.assertEqual(
+            response.redirect_chain,
+            [(reverse("frendj:glossary"), 302)],
+        )
+        self.assertContains(response, "The phrase update was not applied")
+        self.assertContains(response, "simulated conflict")
+        self.assertTrue(
+            Translation.objects.filter(phrase=phrase, translation="old").exists()
+        )
+
+    def test_post_creates_updates_deletes_and_exports_phrase_rows(self):
+        module = Module.objects.create(name="Basics")
+        updated = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=None,
+        )
+        UserPhraseStrength.objects.create(user=self.user, phrase=updated)
+        Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=updated,
+        )
+
+        old_module = Module.objects.create(name="Oldmodule")
+        deleted = Phrase.objects.create(
+            language="French",
+            phrase="obsolete",
+            module=old_module,
+        )
+        UserPhraseStrength.objects.create(user=self.user, phrase=deleted)
+        Translation.objects.create(
+            language="English",
+            translation="outdated",
+            phrase=deleted,
+        )
+
+        csv_content = (
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{updated.id},Basics,Bonjour!,French,"[""Hello"", ""Salut""]"\n'
+            ',New Module,Nouveau,French,"[""Bienvenue""]"\n'
+        )
+        with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+            csv_path = Path(csv_dir) / "phrases.csv"
+            csv_path.write_text(csv_content, encoding="utf-8")
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", export_dir),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+            export_files = list(Path(export_dir).glob("database_export_*.csv"))
+            self.assertEqual(len(export_files), 1)
+            with export_files[0].open(encoding="utf-8-sig", newline="") as export:
+                exported_rows = list(csv.DictReader(export))
+
+        updated.refresh_from_db()
+        self.assertEqual(updated.phrase, "Bonjour!")
+        self.assertEqual(updated.module, module)
+        self.assertEqual(
+            set(updated.phrase_translations.values_list("translation", flat=True)),
+            {"Hello", "Salut"},
+        )
+        self.assertFalse(Phrase.objects.filter(pk=deleted.pk).exists())
+        self.assertFalse(Module.objects.filter(pk=old_module.pk).exists())
+        self.assertTrue(Module.objects.filter(name="New Module").exists())
+        new_phrase = Phrase.objects.get(phrase="Nouveau")
+        self.assertEqual(new_phrase.module.name, "New Module")
+        self.assertEqual(
+            list(new_phrase.phrase_translations.values_list("translation", flat=True)),
+            ["Bienvenue"],
+        )
+        self.assertTrue(
+            UserPhraseStrength.objects.filter(
+                user=self.user,
+                phrase=new_phrase,
+            ).exists()
+        )
+        self.assertEqual(len(exported_rows), 2)
+        exported_updated = next(
+            row for row in exported_rows if row["phrase_id"] == str(updated.pk)
+        )
+        self.assertEqual(exported_updated["phrase"], "Bonjour!")
+        self.assertCountEqual(
+            json.loads(exported_updated["translations"]),
+            ["Hello", "Salut"],
+        )
+        exported_new = next(
+            row for row in exported_rows if row["phrase_id"] == str(new_phrase.pk)
+        )
+        self.assertEqual(exported_new["module_name"], "New Module")
+        self.assertEqual(exported_new["phrase"], "Nouveau")
+        self.assertContains(response, "Phrases added: 1")
+        self.assertContains(response, "Phrases deleted: 1")
+        self.assertContains(response, "alert-success")
+
+    def test_glossary_displays_success_message_after_redirect(self):
+        message_text = "Phrases added: 1\nModules added: 0"
+        request = RequestFactory().get(reverse("frendj:glossary"))
+        request.user = self.user
+        request.session = self.client.session
+        request._messages = FallbackStorage(request)
+        messages.success(request, message_text)
+        html = render_to_string(
+            "frendj/glossary.html",
+            {"profile": None, "phrase_data": [], "search": ""},
+            request=request,
+        )
+
+        self.assertIn("Phrases added: 1", html)
+        self.assertIn("Modules added: 0", html)
+        self.assertIn("alert-success", html)
+
+    def test_post_redirects_with_visible_export_error_message(self):
+        with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+            csv_path = Path(csv_dir) / "phrases.csv"
+            csv_path.write_text(
+                "phrase_id,module_name,phrase,phrase_lang,translations\n"
+                ',Basics,bonjour,French,"[""hello""]"\n',
+                encoding="utf-8",
+            )
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", export_dir),
+                patch("staff.views.os.replace", side_effect=OSError("disk full")),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+            remaining_temp_files = list(Path(export_dir).glob(".database_export_*.tmp"))
+
+        self.assertEqual(
+            response.redirect_chain,
+            [(reverse("frendj:glossary"), 302)],
+        )
+        self.assertContains(response, "database update committed")
+        self.assertContains(response, "phrase CSV export failed")
+        self.assertEqual(remaining_temp_files, [])
 
 
 class DistractorCsvImportViewTests(TestCase):

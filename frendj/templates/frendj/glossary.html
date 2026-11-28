@@ -12,26 +12,13 @@
 <main class="app-panel app-panel-content container-fluid p-2 xb-2">
 
     {% if messages %}
-    <div class="modal fade" id="profile-modal" tabindex="-1"
-        aria-labelledby="profile-label" aria-hidden="true">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-body p-4 m-4">
-                    <div class="modal-section mb-4 p-4 rounded-3 row">
-                        <div class="p-3">
-                            {% for message in messages %}
-                                <p>{{ message }}</p>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-
-                <div class="modal-footer border-0 p-3">
-                    <button type="button" class="btn btn-outline-dark modal-btn"
-                        data-bs-dismiss="modal">Close</button>
-                </div>
+    <div class="container py-3" aria-live="polite">
+        {% for message in messages %}
+            <div class="alert {% if message.level_tag == 'error' %}alert-danger{% elif message.level_tag == 'success' %}alert-success{% else %}alert-info{% endif %}"
+                role="alert">
+                {{ message|linebreaksbr }}
             </div>
-        </div>
+        {% endfor %}
     </div>
     {% endif %}
 
