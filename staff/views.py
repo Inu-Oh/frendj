@@ -815,11 +815,15 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
 
         # Populate / update the database. First set up variables to track changes.
         added_phrases = 0
+        added_modules = 0
+        added_translations = 0
+        added_strength_objs = 0
         edited_modules = 0
         edited_phrases = 0
         edited_languages = 0
         edited_translations = 0
-        missing_ids = []
+        delete_translations = 0
+        deleted_strength_objs = 0
         
         # Final check for CSV errors before updating the database
         data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
@@ -832,196 +836,137 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
                 if error or not data_list:
                     return render(request, 'staff/phrase_error_redirect.html')
 
-                modules = Module.objects.select_for_update()
-                translations = Translation.objects.select_for_update()
+                # Delete phrases with IDs missing from database before adding and editing
                 stored_phrase_ids = list(phrases.values_list('pk', flat=True))
                 csv_phrase_ids = {
                     int(item['phrase_id']) for item in data_list if item.get('phrase_id') 
                 }
-        
-                # Check that phrase id is entered correctly
+                missing_ids = [id_ for id_ in stored_phrase_ids if id_ not in csv_phrase_ids]
+                Phrase.objects.filter(id__in=missing_ids).delete()
+
+                # TODO Delete all strength objects tracking user progress for above deleted phrases
+                user_phrase_strengths = UserPhraseStrength.objects.select_for_update()
+                UserPhraseStrength.objects.filter(phrase_id__in=missing_ids).delete()
+
+                # Delete modules no longer listed in the CSV before adding and editing
+                modules = Module.objects.select_for_update()
+                stored_module_names = [module.name for module in modules]
+                csv_module_names = {item['module_name'] for item in data_list}
+                missing_module_names = [
+                    mod_name for mod_name in stored_module_names
+                    if mod_name not in csv_module_names
+                ]
+                Module.objects.filter(name__in=missing_module_names).delete()
+
+                # Delete modules no longer listed in the CSV before adding and editing
+                translations = Translation.objects.select_for_update()
+
+                # Compare new CSV data to database stored data and update the database
                 row = 1
                 for item in data_list:
                     row += 1
+                    # Update the phrase if it already has an ID and its row has changes
                     if phrase_id := item["phrase_id"]:
-                        if not isinstance(phrase_id, int) or not phrases.get(id=phrase_id):
-                            message = "Errors with data entry in the phrase ID column. "
-                            message += "Review the data before continuing." 
-                            context = { 'profile': profile, 'message': message }
-                            return render(request, self.template_name, context)
-
-                # Verify that module name is entered for each phrase
-                row = 1
-                for item in data_list:
-                    row += 1
-                    if not item["module_name"]:
-                        message = "Module names are missing. Provide module names for each phrase before continuing."
-                        context = { 'profile': profile, 'message': message }
-                        return render(request, self.template_name, context)
+                        phrase = phrases.get(id=phrase_id)
+                        changed = False
+                        # If the phrase's module doesn't exists create it
+                        # if item['module_name'] not in module_names:
+                        #     print(f"Creating new module '{dict_obj['module_name']}'")
+                        #     module = Module.objects.create(
+                        #         name = dict_obj["module_name"] 
+                        #     )
+                        #     module_names.append(dict_obj["module_name"])
+                        #     added_modules += 1
+                        # else:
+                        #     module = modules.get(name=dict_obj["module_name"])
+                        
+                        # # Update the phrase if it exists and changes were made
+                        # if phrase_id := dict_obj["phrase_id"]:
+                        #     language_changed, phrase_changed, module_changed = False, False, False
+                        #     phrase = phrases.get(id=phrase_id)
+                        #     if phrase.language != dict_obj["phrase_lang"]:
+                        #         print(f"Changing phrase language from {phrase.language} to {dict_obj['phrase_lang']}", end=". ")
+                        #         phrase.language = dict_obj["phrase_lang"]
+                        #         language_changed = True
+                        #     if phrase.phrase != dict_obj["phrase"]:
+                        #         print(f"Changing phrase from '{phrase.phrase}' to '{dict_obj['phrase']}'", end=". ")
+                        #         phrase.phrase = dict_obj["phrase"]
+                        #         phrase_changed = True
+                        #     if phrase.module.name != dict_obj["module_name"]:
+                        #         print(f"Changing module from '{phrase.module}' to '{dict_obj['module_name']}'", end=". ")
+                        #         phrase.module = module
+                        #         module_changed = True
+                        #     if language_changed or phrase_changed or module_changed:
+                        #         print("Change made to phrase with ID", phrase_id)
+                        #         phrase.save()
+                        #         edited_phrases += 1
+                        #     # Loop through translations to update them if there are changes
+                        #     old_translation_set, new_translation_set = set(), set(dict_obj["translations"])
+                        #     old_phrase_translations = translations.filter(phrase=phrase)
+                        #     for translation in old_phrase_translations:
+                        #         old_translation_set.add(translation.translation)
+                        #     if old_translation_set != new_translation_set:
+                        #         translation_language = "English" if str(dict_obj["phrase_lang"]) == "French" else "French"
+                        #         print(f"Changing translations for the phrase '{phrase.phrase}' with id {phrase_id}.")
+                        #         # Delete old translations if they are not in updated set
+                        #         for old_translation in old_phrase_translations:
+                        #             if old_translation.translation not in new_translation_set:
+                        #                 old_translation.delete()
+                        #                 deleted_translations += 1
+                        #         # Add translations that are not in the database
+                        #         for new_translation in dict_obj["translations"]:
+                        #             if new_translation not in old_translation_set:
+                        #                 Translation.objects.create(
+                        #                     language = translation_language,
+                        #                     translation = new_translation,
+                        #                     phrase = phrase
+                        #                 )
+                        #                 edited_translations += 1
+                        # # Or create new phrase if it does not yet exist
+                        # else:
+                        #     phrase = Phrase.objects.create(
+                        #         language = dict_obj["phrase_lang"],
+                        #         phrase = dict_obj["phrase"],
+                        #         module = module
+                        #     )
+                        #     added_phrases += 1
+                        #     print(f"Creating new phrase, translation(s) and user strength objects for {dict_obj['phrase']} in {dict_obj['phrase_lang']} with ID {phrase.id}. ")
+                        #     # Create translations for the new phrase
+                        #     translation_language = "English" if str(dict_obj["phrase_lang"]) == "French" else "French"
+                        #     for translation in dict_obj["translations"]:
+                        #         Translation.objects.create(
+                        #             language = translation_language,
+                        #             translation = translation,
+                        #             phrase = phrase
+                        #         )
+                        #         added_translations += 1
+                        #     # Create phrase strength objects for each user for the new phrase
+                        #     User = get_user_model()
+                        #     users = User.objects.all()
+                        #     for user in users:
+                        #         UserPhraseStrength.objects.create(
+                        #             phrase = phrase,
+                        #             user = user,
+                        #             learned = False,
+                        #             strength = 0,
+                        #             views = 0,
+                        #             correct = 0
+                        #         )
+                        #         added_strength_objs += 1
                 
-                # Check that phrases ware entered and only contain alphabetic characters
-                row = 1
-                for item in data_list:
-                    row += 1
-                    if not item["phrase"] or match(r'[a-zA-Z ]$', item["phrase"]):
-                        message = "Some phrases are too long or include non-alphabetic characters. "
-                        message += "Add missing phrases and replace non alphabetic characters before continuing."
-                        context = { 'profile': profile, 'message': message }
-                        return render(request, self.template_name, context)
+                # Log all change counts in terminal
+                # print(f"Modules added: {added_modules}\nPhrases added: {added_phrases}")
+                # print(f"Phrases edited: {edited_phrases}\nStrength objects added: {added_strength_objs}")
+                # print(f"Translations deleted: {deleted_translations}")
+                # print(f"Translation sets edited: {edited_translations}")
+                # print(f"Translations added for newly added phrases: {added_translations}")
 
-                # Check that new phrases are unique
-                phrase_list, row = [phrase.phrase for phrase in phrases], 1
-                for item in data_list:
-                    row += 1
-                    if not item["phrase_id"]:
-                        if phrase := item["phrase"] in phrase_list:
-                            message = "The CSV file includes duplicate phrases. Remove them before continuing."
-                            context = { 'profile': profile, 'message': message }
-                            return render(request, self.template_name, context)                    
-                        else:
-                            phrase_list.append(phrase)
-
-                # Verify either English or French for language options
-                row = 1
-                for item in data_list:
-                    row += 1
-                    if item["phrase_lang"] not in ["French", "English"]:
-                        message = "Some rows list an invalid phrase language. Review all rows and ensure that "
-                        message += "phrases have either French or English language before continuing."
-                        context = { 'profile': profile, 'message': message }
-                        return render(request, self.template_name, context)
-
-                # Verify that all phrases have translations and those include only alphabetic characters
-                row, non_lists, non_alphas, missing_translations = 1, False, False, False
-                for item in data_list:
-                    row += 1
-                    if item["translations"]:
-                        if type(item["translations"]) is not list:
-                            non_lists = True
-                            break
-                        for translation in item["translations"]:
-                            if match(r'[a-zA-Z ]$', translation):
-                                non_alphas = True
-                                break
-                    else: # if list is empty
-                        missing_translations = True
-                        break
-                if missing_translations or non_alphas or non_lists:
-                    message = "Errors with data entry for translation column. Add translations for phrases with the "
-                    message += "format [\"Translation one\", \"Two and\", \"Three\"]. Correct all rows before continuing."
-                    context = {
-                        'profile': profile,
-                        'message': message,
-                    }
         except IntegrityError as e:
             messages.error(
                 request,
                 f"The phrase update was not applied because database data conflicts: {e}",
             )
             return render(request, self.template_name, context)
-
-
-        """The next loop populates and updates the database."""
-        # Set data to track changes. Log changes to terminal.
-        module_names, added_modules = [module.name for module in modules], 0
-        added_phrases, edited_phrases, added_strength_objs  = 0, 0, 0
-        deleted_translations, added_translations, edited_translations = 0, 0, 0
-
-        # Compare new data to database and change data for all updates in CSV
-        row = 1
-        for dict_obj in data_list:
-            row += 1
-            # If the phrase's module doesn't exists create it
-            if dict_obj["module_name"] not in module_names:
-                print(f"Creating new module '{dict_obj['module_name']}'")
-                module = Module.objects.create(
-                    name = dict_obj["module_name"] 
-                )
-                module_names.append(dict_obj["module_name"])
-                added_modules += 1
-            else:
-                module = modules.get(name=dict_obj["module_name"])
-            
-            # Update the phrase if it exists and changes were made
-            if phrase_id := dict_obj["phrase_id"]:
-                language_changed, phrase_changed, module_changed = False, False, False
-                phrase = phrases.get(id=phrase_id)
-                if phrase.language != dict_obj["phrase_lang"]:
-                    print(f"Changing phrase language from {phrase.language} to {dict_obj['phrase_lang']}", end=". ")
-                    phrase.language = dict_obj["phrase_lang"]
-                    language_changed = True
-                if phrase.phrase != dict_obj["phrase"]:
-                    print(f"Changing phrase from '{phrase.phrase}' to '{dict_obj['phrase']}'", end=". ")
-                    phrase.phrase = dict_obj["phrase"]
-                    phrase_changed = True
-                if phrase.module.name != dict_obj["module_name"]:
-                    print(f"Changing module from '{phrase.module}' to '{dict_obj['module_name']}'", end=". ")
-                    phrase.module = module
-                    module_changed = True
-                if language_changed or phrase_changed or module_changed:
-                    print("Change made to phrase with ID", phrase_id)
-                    phrase.save()
-                    edited_phrases += 1
-                # Loop through translations to update them if there are changes
-                old_translation_set, new_translation_set = set(), set(dict_obj["translations"])
-                old_phrase_translations = translations.filter(phrase=phrase)
-                for translation in old_phrase_translations:
-                    old_translation_set.add(translation.translation)
-                if old_translation_set != new_translation_set:
-                    translation_language = "English" if str(dict_obj["phrase_lang"]) == "French" else "French"
-                    print(f"Changing translations for the phrase '{phrase.phrase}' with id {phrase_id}.")
-                    # Delete old translations if they are not in updated set
-                    for old_translation in old_phrase_translations:
-                        if old_translation.translation not in new_translation_set:
-                            old_translation.delete()
-                            deleted_translations += 1
-                    # Add translations that are not in the database
-                    for new_translation in dict_obj["translations"]:
-                        if new_translation not in old_translation_set:
-                            Translation.objects.create(
-                                language = translation_language,
-                                translation = new_translation,
-                                phrase = phrase
-                            )
-                            edited_translations += 1
-            # Or create new phrase if it does not yet exist
-            else:
-                phrase = Phrase.objects.create(
-                    language = dict_obj["phrase_lang"],
-                    phrase = dict_obj["phrase"],
-                    module = module
-                )
-                added_phrases += 1
-                print(f"Creating new phrase, translation(s) and user strength objects for {dict_obj['phrase']} in {dict_obj['phrase_lang']} with ID {phrase.id}. ")
-                # Create translations for the new phrase
-                translation_language = "English" if str(dict_obj["phrase_lang"]) == "French" else "French"
-                for translation in dict_obj["translations"]:
-                    Translation.objects.create(
-                        language = translation_language,
-                        translation = translation,
-                        phrase = phrase
-                    )
-                    added_translations += 1
-                # Create phrase strength objects for each user for the new phrase
-                User = get_user_model()
-                users = User.objects.all()
-                for user in users:
-                    UserPhraseStrength.objects.create(
-                        phrase = phrase,
-                        user = user,
-                        learned = False,
-                        strength = 0,
-                        views = 0,
-                        correct = 0
-                    )
-                    added_strength_objs += 1
-        
-        # Log all change counts in terminal
-        print(f"Modules added: {added_modules}\nPhrases added: {added_phrases}")
-        print(f"Phrases edited: {edited_phrases}\nStrength objects added: {added_strength_objs}")
-        print(f"Translations deleted: {deleted_translations}")
-        print(f"Translation sets edited: {edited_translations}")
-        print(f"Translations added for newly added phrases: {added_translations}")
 
                
         """The final loop writes a new copy of the database to CSV"""
@@ -1338,7 +1283,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
         return data_list, error
 
     # Loop through CSV data to check each error type starting with ID column checks
-    def check_CSV_for_errors(self, data_list, distractors, error):
+    def check_csv_for_errors(self, data_list, distractors, error):
         distractor_by_id = {d.id: d for d in distractors}
         final_keys = set()
         seen_ids = set()
@@ -1385,7 +1330,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
         data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
         if not error:
             distractors = Distractor.objects.all()
-            error = self.check_CSV_for_errors(data_list, distractors, error)
+            error = self.check_csv_for_errors(data_list, distractors, error)
 
         # If any error was found, redirect back to DistractorCsvTestView
         if error or not data_list:
@@ -1471,7 +1416,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
             with transaction.atomic():
                 distractors = Distractor.objects.select_for_update()
                 if not error:
-                    error = self.check_CSV_for_errors(data_list, distractors, error)
+                    error = self.check_csv_for_errors(data_list, distractors, error)
 
                 if error or not data_list:
                     return render(request, 'staff/distractor_error_redirect.html')
@@ -1489,22 +1434,22 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
 
                 # Compare new CSV data to database stored data and update the database
                 row = 1
-                for dict_obj in data_list:
+                for item in data_list:
                     row += 1
-                    # Update the distractor if it is already in database (has an ID) and changes were made
-                    if id_ := dict_obj['id']:
+                    # Update the distractor if it has an ID and its row has changes
+                    if id_ := item['id']:
                         distractor = distractors.get(id=id_)
                         changed = False
-                        if distractor.language != dict_obj['language']:
-                            distractor.language = dict_obj['language']
+                        if distractor.language != item['language']:
+                            distractor.language = item['language']
                             edited_languages += 1
                             changed = True
-                        if distractor.core_vocab != dict_obj['core_vocab']:
-                            distractor.core_vocab = dict_obj['core_vocab']
+                        if distractor.core_vocab != item['core_vocab']:
+                            distractor.core_vocab = item['core_vocab']
                             edited_core_vocabs += 1
                             changed = True
-                        if distractor.word != dict_obj['word']:
-                            distractor.word = dict_obj['word']
+                        if distractor.word != item['word']:
+                            distractor.word = item['word']
                             edited_words += 1
                             changed = True
                         if changed:
@@ -1512,9 +1457,9 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
 
                     else:
                         Distractor.objects.create(
-                            language=dict_obj['language'],
-                            core_vocab=dict_obj['core_vocab'],
-                            word=dict_obj['word']
+                            language=item['language'],
+                            core_vocab=item['core_vocab'],
+                            word=item['word']
                         )
                         added_descriptors += 1
 

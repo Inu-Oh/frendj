@@ -70,7 +70,7 @@ class Translation(models.Model):
         max_length=248,
         validators=[MinLengthValidator(1, "Translation is too short")]
     )
-    phrase = models.ForeignKey(Phrase, null=True, on_delete=models.SET_NULL,
+    phrase = models.ForeignKey(Phrase, on_delete=models.CASCADE,
         related_name='phrase_translations')
     
     # For creation and update times, rely to phrase datetime data
