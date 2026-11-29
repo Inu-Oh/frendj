@@ -979,10 +979,10 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
                     'module_name': phrase.module.name if phrase.module_id else "",
                     'phrase': phrase.phrase,
                     'phrase_lang': phrase.language,
-                    'translations': dumps([
-                        translation.translation
-                        for translation in phrase.phrase_translations.all()
-                    ]),
+                    'translations': dumps(
+                        [translation.translation for translation in phrase.phrase_translations.all()],
+                        ensure_ascii=False,
+                    ),
                 })
 
             export_dir = Path(settings.BASE_DIR)
