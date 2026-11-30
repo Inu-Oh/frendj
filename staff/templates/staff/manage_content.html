@@ -104,6 +104,31 @@
         </div>
       </div>
     </div>
+    <div class="app-panel app-panel-content my-3">
+      <div class="row">
+        <div class="col-6">
+            <h5>Add distractors</h5>
+            <p class="w-100"><a href="{% url 'staff:add_distractor' %}"
+                class="btn btn-lg btn-outline-dark w-100">
+                Add new distractors</a></p>
+        </div>
+        <div class="col-6">
+            <h5>Edit distractors</h5>
+            <form id="edit_distractor_form" action="" method="get" class="input-group">
+                <select id="edit_distractor" class="form-control" required>
+                    <option vdisabled selected value>Select a distractor to edit</option>
+                    {% if distractors %}{% for distractor in distractors %}
+                    <option value="{{ distractor.id }}">
+                        {{ distractor.word }} ({{ distractor.language }})
+                    </option>
+                    {% endfor %}{% endif %}
+                </select>
+                <button type="submit" class="btn btn-lg auth-button auth-primary"
+                    id="edit_distractor_submit">Select</button>
+            </form>
+        </div>
+      </div>
+    </div>
 </div>
 {% endblock content %}
 
@@ -111,16 +136,19 @@
 {% block footer %}
     {% if user.is_superuser %}
         <div class="container-fluid">
-            <div class="row p-3">
+            <div class="row p-3 mb-5">
                 <div class="col-6">
-                    <p class="fs-5"><span class="text-danger fw-bolder">
+                    <p class="fs-5 mt-5"><span class="text-danger fw-bolder">
                         Warning</span> Mass editing is only suitable for IT staff with 
                         database skills</p>
                 </div>
                 <div class="col-6 py-3">
                     <a href="{% url 'staff:phrase_csv_test' %}"
+                        class="btn btn-lg btn-outline-dark w-100 mb-3">
+                        Mass edit phrases from CSV</a>
+                    <a href="{% url 'staff:distractor_csv_test' %}"
                         class="btn btn-lg btn-outline-dark w-100">
-                        Mass edit database content from CSV</a>
+                        Mass edit distractors from CSV</a>
                 </div>
             </div>
         </div>
@@ -157,6 +185,12 @@
         $('#edit_translation_submit').on('click', function() {
             let $url = 'edit_translation/' + $edit_translation_selector.val();
             $('#edit_translation_form').attr('action', $url);
+        });
+
+        let $edit_distractor_selector = $('#edit_distractor');
+        $('#edit_distractor_submit').on('click', function() {
+            let $url = 'edit_distractor/' + $edit_distractor_selector.val();
+            $('#edit_distractor_form').attr('action', $url);
         });
     });
 </script>

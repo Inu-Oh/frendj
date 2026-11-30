@@ -1,6 +1,18 @@
 from django import forms
 
-from frendj.models import Module, Phrase, Translation
+from frendj.models import Distractor, Module, Phrase, Translation
+
+
+class DistractorForm(forms.ModelForm):
+    class Meta:
+        model = Distractor
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super(DistractorForm, self).__init__(*args, **kwargs)
+        self.fields['word'].label = "Word "
+        self.fields['language'].label = "Language "
+        self.fields['core_vocab'].label = "Is this a core vocabulary word? If yes, check the box."
 
 
 class ModuleForm(forms.ModelForm):

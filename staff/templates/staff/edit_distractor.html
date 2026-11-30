@@ -1,0 +1,31 @@
+{% extends "base_menu.html" %}
+
+
+{% block content %}
+<div class="app-page" id="narrow-staff-form">
+    <header class="app-heading">
+        <h1>
+            Edit distractor: <span class="text-muted">{{ distractor }}</span>
+        </h1>
+        <p class="fs-5 ps-3">Use this form to edit distractors used in work banks</p>
+    </header>
+
+    <main class="app-panel app-panel-content">
+        <div class="p-3">
+            <h4 class="py-3">Update distractor word, language or core vocabulary identification</h4>
+            {% load crispy_forms_tags %}
+            <form action="" method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                {{ form|crispy }}
+                <div class="container-fluid d-flex justify-content-between">
+                    <input type="submit" value="Submit"
+                        class="btn auth-button auth-primary me-3">
+                    <input type="submit" value="Cancel &nbsp;&raquo;&nbsp; return to menu"
+                        class="btn auth-button auth-danger"
+                        onclick="window.location.href='{% url 'staff:manage_content' %}';return false;">
+                </div>
+            </form>
+        </div>
+    </main>
+</div>
+{% endblock content %}
