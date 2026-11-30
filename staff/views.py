@@ -26,6 +26,17 @@ ALLOWED_DISTRACTOR = compile(r"(?=.*[^\W\d_])(?:[^\W\d_]|['-])+")
 ALLOWED_PHRASE = compile(r"(?=.*[^\W\d_])(?:[^\W\d_]|[\d]|[^\w\d_])+", UNICODE)
 
 
+# Mixin used to redirect non-staff users from staff pages to user home page
+class StaffRequiredMixin:
+    """Redirects non-staff users to the home page."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_staff:
+            return redirect('frendj:home')
+        
+        return super().dispatch(request, *args, **kwargs)
+
+
 class StaffMenuView(LoginRequiredMixin, ListView):
     """Admin staff menu to navigate adding and editing content."""
 
@@ -53,45 +64,26 @@ class StaffMenuView(LoginRequiredMixin, ListView):
 
 
 # Four views for adding new content
-class CreateModuleView(PermissionRequiredMixin, CreateView):
+class CreateModuleView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new modules to the database."""
 
+    model = Module
+    form_class = ModuleForm
     permission_required = 'frendj.add_module'
     template_name = 'staff/add_module.html'
+
+    def form_valid(self, form):
+        self.object = form.save()
+        return redirect('staff:add_phrase', pk=self.object.pk)
     
-    def get(self, request):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        form = ModuleForm()
-        context = {'form': form}
-        return render(request, self.template_name, context)
 
-    def post(self, request):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        form = ModuleForm(request.POST)
-
-        if not form.is_valid():
-            context = {'form': form}
-            return render(request, self.template_name, context)
-        
-        # Save new module and redirect to add phrases to this module
-        module = form.save()
-        return redirect(reverse_lazy('staff:add_phrase', kwargs={'pk': module.pk}))
-
-
-class CreatePhraseView(PermissionRequiredMixin, CreateView):
+class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrases to the database."""
 
     permission_required = 'frendj.add_phrase'
     template_name = 'staff/add_phrase.html'
     
     def get(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-
         module = Module.objects.get(id=pk)
         phrases = Phrase.objects.filter(module=module)
         form = CreatePhraseForm()
@@ -99,9 +91,6 @@ class CreatePhraseView(PermissionRequiredMixin, CreateView):
         return render(request, self.template_name, context)
 
     def post(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
         form = CreatePhraseForm(request.POST)
         module = Module.objects.get(id=pk)
 
@@ -130,16 +119,13 @@ class CreatePhraseView(PermissionRequiredMixin, CreateView):
         return redirect(reverse_lazy('staff:add_phrase', kwargs={'pk': pk}))
 
 
-class CreateTranslationView(PermissionRequiredMixin, CreateView):
+class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrase translations to the database."""
 
     permission_required = 'frendj.add_translation'
     template_name = 'staff/add_translation.html'
     
     def get(self, request, *args, **kwargs):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
         phrase = Phrase.objects.get(id=kwargs['pk'])
         phrase_lang = phrase.language
         translation_lang = "French" if phrase_lang == "English" else "English"
@@ -159,9 +145,6 @@ class CreateTranslationView(PermissionRequiredMixin, CreateView):
         return render(request, self.template_name, context)
     
     def post(self, request, *args, **kwargs):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
         form = CreateTranslationForm(request.POST)
         phrase = Phrase.objects.get(id=kwargs['pk'])
         phrase_lang = phrase.language
@@ -190,104 +173,34 @@ class CreateTranslationView(PermissionRequiredMixin, CreateView):
         return redirect(reverse_lazy('staff:add_translation', kwargs={'pk': kwargs['pk']}))
 
 
-class CreateDistractorView(PermissionRequiredMixin, CreateView):
+class CreateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrase translations to the database."""
 
-    permission_required = 'frendj.add_distractor'
-    template_name = 'staff/add_distractor.html'
-
-    def get(self, request, *args, **kwargs):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        form = DistractorForm()
-        return render(request, self.template_name, {'form': form})
-
-    def post(self, request, *args, **kwargs):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        form = DistractorForm(request.POST)
-
-        if not form.is_valid():
-            return render(request, self.template_name, {'form': form})
-        
-        # Save new module and redirect to add phrases to this module
-        distractor = form.save()
-        return redirect(reverse_lazy('staff:manage_content'))
-
-
-class UpdateDistractorView(PermissionRequiredMixin, UpdateView):
-    """Admin page. Adds new phrase translations to the database."""
-
+    model = Distractor
+    form_class = DistractorForm
     permission_required = 'frendj.change_distractor'
     template_name = 'staff/edit_distractor.html'
-
-    def get(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-
-        distractor = get_object_or_404(Distractor, pk=pk)
-        form = DistractorForm(instance=distractor)
-        context = {'form': form, 'distractor': distractor}
-        return render(request, self.template_name, context)
-
-    def post(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        distractor = get_object_or_404(Distractor, pk=pk)
-        form = DistractorForm(request.POST, instance=distractor)
-
-        if not form.is_valid():
-            return render(request, self.template_name, {'form': form})
-        
-        # Save new module and redirect to add phrases to this module
-        distractor = form.save()
-        return redirect(reverse_lazy('staff:manage_content'))
+    success_url = reverse_lazy('staff:manage_content')
 
 
 # Four views for editing content
-class UpdateModuleView(PermissionRequiredMixin, UpdateView):
+class UpdateModuleView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits modules in the database."""
 
-    permission_required = 'frendj.change_module'
+    model = Module
+    form_class = ModuleForm
+    permission_required = 'frendj.add_module'
     template_name = 'staff/edit_module.html'
-    
-    def get(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        module = Module.objects.get(id=pk)
-        form = ModuleForm(instance=module)
-        context = {'module': module, 'form': form}
-        return render(request, self.template_name, context)
-    
-    def post(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        module = get_object_or_404(Module, id=pk)
-        form = ModuleForm(request.POST, instance=module)
-
-        if not form.is_valid():
-            context = {'module': module, 'form': form}
-            return render(request, self.template_name, context)
-
-        form.save()
-        return redirect(reverse_lazy('staff:manage_content'))
+    success_url = reverse_lazy('staff:manage_content')
 
 
-class UpdatePhraseView(PermissionRequiredMixin, UpdateView):
+class UpdatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrases in the database."""
 
     permission_required = 'frendj.change_phrase'
     template_name = 'staff/edit_phrase.html'
     
-    def get(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
+    def get(self, request, pk):        
         phrase = Phrase.objects.get(id=pk)
         form = UpdatePhraseForm(instance=phrase)
         module = Module.objects.get(name=phrase.module)
@@ -295,9 +208,6 @@ class UpdatePhraseView(PermissionRequiredMixin, UpdateView):
         return render(request, self.template_name, context)
     
     def post(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
         phrase = get_object_or_404(Phrase, id=pk)
         form = UpdatePhraseForm(request.POST, instance=phrase)
 
@@ -310,16 +220,13 @@ class UpdatePhraseView(PermissionRequiredMixin, UpdateView):
         return redirect(reverse_lazy('staff:manage_content'))
 
 
-class UpdateTranslationView(PermissionRequiredMixin, UpdateView):
+class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrase translations in the database."""
 
     permission_required = 'frendj.change_translation'
     template_name = 'staff/edit_translation.html'
     
     def get(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-    
         translation = Translation.objects.get(id=pk)
         translation_lang = translation.language
         form = UpdateTranslationForm(instance=translation)
@@ -335,9 +242,6 @@ class UpdateTranslationView(PermissionRequiredMixin, UpdateView):
         return render(request, self.template_name, context)
 
     def post(self, request, pk):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
         translation = get_object_or_404(Translation, id=pk)
         translation_lang = translation.language
         form = UpdateTranslationForm(request.POST, instance=translation)
@@ -359,8 +263,17 @@ class UpdateTranslationView(PermissionRequiredMixin, UpdateView):
         return redirect(reverse_lazy('staff:manage_content'))
 
 
+class UpdateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
+    """Admin page. Adds new phrase translations to the database."""
+    model = Distractor
+    form_class = DistractorForm
+    permission_required = 'frendj.change_distractor'
+    template_name = 'staff/edit_distractor.html'
+    success_url = reverse_lazy('staff:manage_content')
+    
+
 # Two views for mass database updates from CSV to SQL
-class PhraseCsvTestView(PermissionRequiredMixin, View):
+class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
     """
     Admin page. Tests whether import_data.csv is correctly populated to mass edit data.
     Otherwise it provides feedback on errors that need correction.
@@ -377,9 +290,6 @@ class PhraseCsvTestView(PermissionRequiredMixin, View):
     template_name = 'staff/phrase_csv_test.html'
 
     def get(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-        
         profile = Profile.objects.get(user=request.user)
         test_form = CsvForm()
 
@@ -390,9 +300,6 @@ class PhraseCsvTestView(PermissionRequiredMixin, View):
         return render(request, self.template_name, context)
 
     def post(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-        
         profile = Profile.objects.get(user=request.user)
         test_form = CsvForm(request.POST)
 
@@ -675,7 +582,7 @@ class PhraseCsvTestView(PermissionRequiredMixin, View):
         return redirect(reverse_lazy('staff:phrase_import'))
 
 
-class PhraseCsvImportView(PermissionRequiredMixin, ListView):
+class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_data.csv. If the CSV is free of errors, POST updates the SQL database.
@@ -777,8 +684,6 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
         return error
         
     def get(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
         profile = Profile.objects.get(user=request.user)
         phrases = Phrase.objects.all()
         translations = Translation.objects.all()
@@ -821,6 +726,7 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
                 if phrase.phrase != item["phrase"]:
                     changed.append(f"{phrase} (change phrase) -> {item['phrase']}")
                     phrase_to_be_edited = True
+                # TODO - add logic for phrases that will be deleted
                 current_module_name = phrase.module.name if phrase.module else ""
                 if current_module_name.casefold() != item['module_name'].casefold():
                     changed.append(f"{phrase} (change module): {current_module_name} -> {item['module_name']}")
@@ -837,12 +743,16 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
                 if phrase_to_be_edited:
                     phrases_edited += 1
 
-        # Count and track the disractors that will be deleted from the database
+        # Count and track the disractors and modules that will be deleted from the database
         phrases_to_be_deleted = []
         for phrase in phrases:
             if phrase.id not in csv_phrase_ids:
                 phrases_to_be_deleted.append(phrase)
         to_be_deleted_count = len(phrases_to_be_deleted)
+
+        stored_modules = list(Module.objects.values_list('name', flat=True))
+        csv_modules = {item['module_name'].casefold() for item in data_list}
+        deleted_modules_count = len([m for m in stored_modules if m.casefold() not in csv_modules])
 
         context = {
             'profile': profile,
@@ -855,13 +765,11 @@ class PhraseCsvImportView(PermissionRequiredMixin, ListView):
             'changed_phrases': changed,
             'total_deletions': to_be_deleted_count,
             'phrases_to_be_deleted': phrases_to_be_deleted,
+            'deleted_modules_count': deleted_modules_count
         }
         return render(request, self.template_name, context)
 
     def post(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-        
         profile = Profile.objects.get(user=request.user)
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
