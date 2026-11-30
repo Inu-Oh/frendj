@@ -12,7 +12,8 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.urls import reverse_lazy
+from django.utils.functional import cached_property
+from django.urls import reverse, reverse_lazy
 from django.views.generic import UpdateView, CreateView, ListView, View, TemplateView
 
 from frendj.models import Module, Phrase, Translation, Distractor, UserPhraseStrength
@@ -33,7 +34,6 @@ class StaffRequiredMixin:
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_staff:
             return redirect('frendj:home')
-        
         return super().dispatch(request, *args, **kwargs)
 
 
@@ -72,43 +72,42 @@ class CreateModuleView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
 class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrases to the database."""
 
+    model = Phrase
+    form_class = CreatePhraseForm
     permission_required = 'frendj.add_phrase'
     template_name = 'staff/add_phrase.html'
+
+    @cached_property
+    def module(self):
+        return get_object_or_404(Module, pk=self.kwargs['pk'])
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'module': self.module,
+            'phrases': Phrase.objects.filter(module=self.module)
+        })
+        return context
     
-    def get(self, request, pk):
-        module = Module.objects.get(pk=pk)
-        phrases = Phrase.objects.filter(module=module)
-        form = CreatePhraseForm()
-        context = {'form': form, 'module': module, 'phrases': phrases}
-        return render(request, self.template_name, context)
-
-    def post(self, request, pk):
-        form = CreatePhraseForm(request.POST)
-        module = Module.objects.get(pk=pk)
-
-        if not form.is_valid():
-            context = {'form': form, 'module': module}
-            return render(request, self.template_name, context)
-        
-        # Save new phrase after setting its module
-        phrase = form.save(commit=False)
-        phrase.module = module
-        phrase.save()
-
-        # Create a phrase strength object for the new phrase for every user 
-        User = get_user_model()
-        users = User.objects.all()
-        for user in users:
-            UserPhraseStrength.objects.create(
-                phrase = phrase,
-                user = user,
-                learned = False,
-                strength = 0,
-                views = 0,
-                correct = 0
-            )
+    def form_valid(self, form):
+        form.instance.module = self.module
+        with transaction.atomic():
+            response = super().form_valid(form)
+            User = get_user_model()
+            UserPhraseStrength.objects.bulk_create([
+                UserPhraseStrength(
+                    phrase=self.object,
+                    user=user,
+                    learned=False,
+                    strength=0,
+                    views=0,
+                    correct=0
+                ) for user in User.objects.all()
+            ])
+        return response
             
-        return redirect(reverse_lazy('staff:add_phrase', kwargs={'pk': pk}))
+    def get_success_url(self):
+        return reverse('staff:add_phrase', kwargs={'pk': self.module.pk})
 
 
 class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
