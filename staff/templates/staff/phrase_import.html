@@ -64,8 +64,9 @@
                         Phrases currently in the database: {{ stored_phrase_count }}<br>
                         Phrases to be deleted: {{ total_deletions }}<br>
                         Phrases that will be edited: {{ phrases_edited }}<br>
+                        Total phrase objects that will be edited: {{ total_edits }}
                         Modules that will be deleted: {{ deleted_modules_count }}<br>
-                        Total changes that will be made: {{ total_edits }}
+                        
                     </p>
                     {% if total_edits > 0 or total_added > 0 or total_deletions > 0 or deleted_modules_count > 0 %}
                         {% load crispy_forms_tags %}

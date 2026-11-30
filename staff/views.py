@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.urls import reverse_lazy
-from django.views.generic import UpdateView, CreateView, ListView, View
+from django.views.generic import UpdateView, CreateView, ListView, View, TemplateView
 
 from frendj.models import Module, Phrase, Translation, Distractor, UserPhraseStrength
 from accounts.models import Profile
@@ -37,30 +37,22 @@ class StaffRequiredMixin:
         return super().dispatch(request, *args, **kwargs)
 
 
-class StaffMenuView(LoginRequiredMixin, ListView):
+# Main staff page with links to all admin forms
+class StaffMenuView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
     """Admin staff menu to navigate adding and editing content."""
 
     template_name = 'staff/manage_content.html'
-    
-    def get(self, request):
-        if not request.user.is_staff:
-            return redirect('frendj:home')
-        
-        profile = Profile.objects.get(user=request.user)
-        modules = Module.objects.all().order_by('name')
-        phrases = Phrase.objects.all().order_by('phrase')
-        translations = Translation.objects.all().order_by('translation')
-        distractors = Distractor.objects.all().order_by('word')
 
-        context = {
-            'profile': profile,
-            'modules': modules,
-            'phrases': phrases,
-            'translations': translations,
-            'distractors': distractors,
-        }
-        
-        return render(request, self.template_name, context)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'profile': get_object_or_404(Profile, user=self.request.user),
+            'modules': Module.objects.all().order_by('name'),
+            'phrases': Phrase.objects.all().order_by('phrase'),
+            'translations': Translation.objects.all().order_by('translation'),
+            'distractors': Distractor.objects.all().order_by('word'),
+        })    
+        return context
 
 
 # Four views for adding new content
@@ -84,7 +76,7 @@ class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     template_name = 'staff/add_phrase.html'
     
     def get(self, request, pk):
-        module = Module.objects.get(id=pk)
+        module = Module.objects.get(pk=pk)
         phrases = Phrase.objects.filter(module=module)
         form = CreatePhraseForm()
         context = {'form': form, 'module': module, 'phrases': phrases}
@@ -92,7 +84,7 @@ class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
 
     def post(self, request, pk):
         form = CreatePhraseForm(request.POST)
-        module = Module.objects.get(id=pk)
+        module = Module.objects.get(pk=pk)
 
         if not form.is_valid():
             context = {'form': form, 'module': module}
@@ -125,8 +117,8 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
     permission_required = 'frendj.add_translation'
     template_name = 'staff/add_translation.html'
     
-    def get(self, request, *args, **kwargs):
-        phrase = Phrase.objects.get(id=kwargs['pk'])
+    def get(self, request, pk):
+        phrase = get_object_or_404(Phrase, pk=pk)
         phrase_lang = phrase.language
         translation_lang = "French" if phrase_lang == "English" else "English"
         module = phrase.module
@@ -144,9 +136,9 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
         }
         return render(request, self.template_name, context)
     
-    def post(self, request, *args, **kwargs):
+    def post(self, request, pk):
         form = CreateTranslationForm(request.POST)
-        phrase = Phrase.objects.get(id=kwargs['pk'])
+        phrase = get_object_or_404(Phrase, pk=pk)
         phrase_lang = phrase.language
         translation_lang = "French" if phrase_lang == "English" else "English"
 
@@ -170,7 +162,7 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
         translation.language = translation_lang
         translation.save()
 
-        return redirect(reverse_lazy('staff:add_translation', kwargs={'pk': kwargs['pk']}))
+        return redirect(reverse_lazy('staff:add_translation', kwargs={'pk': pk}))
 
 
 class CreateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
@@ -201,14 +193,14 @@ class UpdatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     template_name = 'staff/edit_phrase.html'
     
     def get(self, request, pk):        
-        phrase = Phrase.objects.get(id=pk)
+        phrase = get_object_or_404(Phrase, pk=pk)
         form = UpdatePhraseForm(instance=phrase)
         module = Module.objects.get(name=phrase.module)
         context = {'form': form, 'module': module, 'phrase': phrase}
         return render(request, self.template_name, context)
     
     def post(self, request, pk):
-        phrase = get_object_or_404(Phrase, id=pk)
+        phrase = get_object_or_404(Phrase, pk=pk)
         form = UpdatePhraseForm(request.POST, instance=phrase)
 
         if not form.is_valid():
@@ -227,10 +219,10 @@ class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateV
     template_name = 'staff/edit_translation.html'
     
     def get(self, request, pk):
-        translation = Translation.objects.get(id=pk)
+        translation = get_object_or_404(Translation, pk=pk)
         translation_lang = translation.language
         form = UpdateTranslationForm(instance=translation)
-        phrase = Phrase.objects.get(id=translation.phrase.id)
+        phrase = Phrase.objects.get(pk=translation.phrase.pk)
         module = Module.objects.get(name=phrase.module)
         context = {
             'form': form,
@@ -242,11 +234,11 @@ class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateV
         return render(request, self.template_name, context)
 
     def post(self, request, pk):
-        translation = get_object_or_404(Translation, id=pk)
+        translation = get_object_or_404(Translation, pk=pk)
         translation_lang = translation.language
         form = UpdateTranslationForm(request.POST, instance=translation)
         if not form.is_valid():
-            phrase = Phrase.objects.get(id=translation.phrase.id)
+            phrase = Phrase.objects.get(pk=translation.phrase.pk)
             module = Module.objects.get(name=phrase.module)
             context = {
                 'form': form,
@@ -383,7 +375,7 @@ class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
                 except ValueError:
                     id_not_int_rows.append(f"{row} : {raw_id}")
                 else:
-                    if not phrases.filter(id=phrase_id).exists():
+                    if not phrases.filter(pk=phrase_id).exists():
                         id_mismatch_rows.append(f"ID {phrase_id} at row {row}")
             # Verify that module name is present for each phrase and not longer than 24 chars
             module_name = item['module_name']
@@ -625,7 +617,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
 
     # Loop through CSV data to check each error type starting with ID column checks
     def check_csv_for_errors(self, data_list, phrases, error):
-        phrase_by_id = {p.id: p for p in phrases}
+        phrase_by_id = {p.pk: p for p in phrases}
         final_keys = set()
         seen_ids = set()
         row = 1
@@ -719,7 +711,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
             else:
                 csv_phrase_ids.append(int(item['phrase_id']))
                 phrase_to_be_edited = False
-                phrase = phrases.get(id=item['phrase_id'])
+                phrase = phrases.get(pk=item['phrase_id'])
                 if phrase.language != item['phrase_lang']:
                     changed.append(f"{phrase} (change language): {phrase.language} -> {item['phrase_lang']}")
                     phrase_to_be_edited = True
@@ -746,7 +738,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
         # Count and track the disractors and modules that will be deleted from the database
         phrases_to_be_deleted = []
         for phrase in phrases:
-            if phrase.id not in csv_phrase_ids:
+            if phrase.pk not in csv_phrase_ids:
                 phrases_to_be_deleted.append(phrase)
         to_be_deleted_count = len(phrases_to_be_deleted)
 
@@ -852,7 +844,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
 
                     phrase_id = item['phrase_id']
                     if phrase_id is not None:
-                        phrase = phrases.get(id=phrase_id)
+                        phrase = phrases.get(pk=phrase_id)
                         phrase_obj_edited = False
                         if phrase.language != item['phrase_lang']:
                             phrase.language = item['phrase_lang']
@@ -1000,25 +992,25 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
         messages.success(
             request,
             (
-                f"Phrases added: {added_phrases}\n"
                 f"Modules added: {added_modules}\n"
-                f"Translations added: {added_translations}\n"
-                f"Strength objects added: {added_strength_objs}\n"
+                f"Modules deleted: {deleted_modules_count}\n"
+                f"Phrases added: {added_phrases}\n"
                 f"Phrase modules edited: {edited_phrase_modules}\n"
                 f"Phrases edited: {edited_phrases}\n"
                 f"Phrase objects edited: {edited_phrase_objs}\n"
                 f"Phrase languages edited: {edited_phrase_languages}\n"
                 f"Phrases deleted: {deleted_phrases}\n"
-                f"Modules deleted: {deleted_modules_count}\n"
+                f"Translations added: {added_translations}\n"
                 f"Translations deleted: {deleted_translations}\n"
-                f"Phrase strength objects deleted: {deleted_strength_objs}"
+                f"Phrase progress trackers added: {added_strength_objs}\n"
+                f"Phrase progress trackers deleted: {deleted_strength_objs}"
             ),
         )
         
         return redirect(reverse_lazy('frendj:glossary'))
 
 
-class DistractorCsvTestView(PermissionRequiredMixin, ListView):
+class DistractorCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. Tests whether import_distractos.csv is correctly populated to mass
     edit DB data. Otherwise it provides feedback on errors that need correction.
@@ -1031,9 +1023,6 @@ class DistractorCsvTestView(PermissionRequiredMixin, ListView):
     template_name = 'staff/distractor_csv_test.html'
 
     def get(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-
         profile = Profile.objects.get(user=request.user)
         test_form = CsvForm()
 
@@ -1044,9 +1033,6 @@ class DistractorCsvTestView(PermissionRequiredMixin, ListView):
         return render(request, self.template_name, context)
 
     def post(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-
         profile = Profile.objects.get(user=request.user)
         test_form = CsvForm(request.POST)
 
@@ -1125,7 +1111,7 @@ class DistractorCsvTestView(PermissionRequiredMixin, ListView):
                 except ValueError:
                     non_int_rows.append(f"{row} : {raw_id}")
                 else:
-                    if not distractors.filter(id=int(distractor_id)).exists():
+                    if not distractors.filter(pk=int(distractor_id)).exists():
                         wrong_id_rows.append(f"ID {distractor_id} at row {row}, ")
             # Check that distractors are present and only contain 24 or less alphabetic characters
             distractor = item['distractor']
@@ -1243,7 +1229,7 @@ class DistractorCsvTestView(PermissionRequiredMixin, ListView):
         return redirect(reverse_lazy('staff:distractor_import'))
 
 
-class DistractorCsvImportView(PermissionRequiredMixin, ListView):
+class DistractorCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_distractor.csv. If the CSV is free of errors, POST updates the Postgres DB.
@@ -1286,7 +1272,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
 
     # Loop through CSV data to check each error type starting with ID column checks
     def check_csv_for_errors(self, data_list, distractors, error):
-        distractor_by_id = {d.id: d for d in distractors}
+        distractor_by_id = {d.pk: d for d in distractors}
         final_keys = set()
         seen_ids = set()
         row = 1
@@ -1321,9 +1307,6 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
         return error
 
     def get(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-
         profile = Profile.objects.get(user=request.user)
         distractors = Distractor.objects.all()
         update_form = CsvForm()
@@ -1357,7 +1340,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
             else:
                 csv_ids.append(int(item['id']))
                 distractor_to_be_edited = False
-                distractor = distractors.get(id=item['id'])
+                distractor = distractors.get(pk=item['id'])
                 if distractor.language != item['language']:
                     changed.append(f"{distractor} (change language): {distractor.language} -> {item['language']}")
                     distractor_to_be_edited = True
@@ -1373,7 +1356,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
         # Count and track the disractors that will be deleted from the database
         distractors_to_be_deleted = []
         for distractor in distractors:
-            if distractor.id not in csv_ids:
+            if distractor.pk not in csv_ids:
                 distractors_to_be_deleted.append(distractor)
         to_be_deleted_count = len(distractors_to_be_deleted)
 
@@ -1392,9 +1375,6 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
         return render(request, self.template_name, context)
 
     def post(self, request):
-        if not request.user.is_superuser:
-            return redirect('frendj:home')
-
         profile = Profile.objects.get(user=request.user)
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
@@ -1440,7 +1420,7 @@ class DistractorCsvImportView(PermissionRequiredMixin, ListView):
                     row += 1
                     # Update the distractor if it has an ID and its row has changes
                     if id_ := item['id']:
-                        distractor = distractors.get(id=id_)
+                        distractor = distractors.get(pk=id_)
                         changed = False
                         if distractor.language != item['language']:
                             distractor.language = item['language']
