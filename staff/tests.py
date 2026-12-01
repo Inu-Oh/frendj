@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib import messages
+from django.contrib.auth.models import Permission
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db import IntegrityError
@@ -16,6 +17,241 @@ from django.urls import reverse
 
 from accounts.models import Profile
 from frendj.models import Distractor, Module, Phrase, Translation, UserPhraseStrength
+
+
+class StaffViewTests(TestCase):
+    def setUp(self):
+        self.staff_user = get_user_model().objects.create_superuser(
+            username="staff-admin",
+            email="staff-admin@example.com",
+            password="password",
+        )
+        Profile.objects.create(user=self.staff_user, name="Staff Admin")
+        self.client.force_login(self.staff_user)
+        self.module = Module.objects.create(name="Basics")
+
+    def create_staff_user_with_permission(self, codename):
+        user = get_user_model().objects.create_user(
+            username=f"staff-{codename}",
+            email=f"staff-{codename}@example.com",
+            password="password",
+            is_staff=True,
+        )
+        permission = Permission.objects.get(
+            content_type__app_label="frendj",
+            codename=codename,
+        )
+        user.user_permissions.add(permission)
+        self.client.force_login(user)
+        return user
+
+    def test_staff_required_mixin_redirects_non_staff_users(self):
+        user = get_user_model().objects.create_user(
+            username="learner",
+            email="learner@example.com",
+            password="password",
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("staff:add_module"))
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
+
+    def test_staff_menu_shows_annotated_phrase_counts(self):
+        Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=self.module,
+        )
+        Phrase.objects.create(
+            language="French",
+            phrase="salut",
+            module=self.module,
+        )
+        empty_module = Module.objects.create(name="Greetings")
+
+        response = self.client.get(reverse("staff:manage_content"))
+
+        self.assertEqual(response.status_code, 200)
+        module_counts = {
+            module.pk: module.phrase_count
+            for module in response.context["modules"]
+        }
+        self.assertEqual(module_counts[self.module.pk], 2)
+        self.assertEqual(module_counts[empty_module.pk], 0)
+        self.assertContains(response, "Basics (2)")
+        self.assertContains(response, "Greetings (0)")
+
+    def test_create_module_saves_and_redirects_to_add_phrase(self):
+        response = self.client.post(
+            reverse("staff:add_module"),
+            {"name": "Greetings"},
+        )
+        module = Module.objects.get(name="Greetings")
+
+        self.assertRedirects(
+            response,
+            reverse("staff:add_phrase", kwargs={"pk": module.pk}),
+            fetch_redirect_response=False,
+        )
+
+    def test_create_phrase_creates_user_strengths_for_each_user(self):
+        learner = get_user_model().objects.create_user(
+            username="phrase-learner",
+            email="phrase-learner@example.com",
+            password="password",
+        )
+
+        response = self.client.post(
+            reverse("staff:add_phrase", kwargs={"pk": self.module.pk}),
+            {"phrase": "Bonjour", "language": "French"},
+        )
+        phrase = Phrase.objects.get(phrase="Bonjour", module=self.module)
+
+        self.assertRedirects(
+            response,
+            reverse("staff:add_phrase", kwargs={"pk": self.module.pk}),
+            fetch_redirect_response=False,
+        )
+        strengths = UserPhraseStrength.objects.filter(phrase=phrase)
+        self.assertEqual(strengths.count(), 2)
+        self.assertSetEqual(
+            set(strengths.values_list("user_id", flat=True)),
+            {self.staff_user.pk, learner.pk},
+        )
+
+    def test_create_translation_sets_the_opposite_language(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=self.module,
+        )
+        url = reverse("staff:add_translation", kwargs={"pk": phrase.pk})
+
+        get_response = self.client.get(url)
+        response = self.client.post(url, {"translation": "hello"})
+        translation = Translation.objects.get(phrase=phrase)
+
+        self.assertEqual(get_response.context["translation_language"], "English")
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertEqual(translation.language, "English")
+
+    def test_create_distractor_accepts_add_permission(self):
+        self.create_staff_user_with_permission("add_distractor")
+
+        response = self.client.post(
+            reverse("staff:add_distractor"),
+            {"language": "French", "word": "bonjour", "core_vocab": "on"},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("staff:manage_content"),
+            fetch_redirect_response=False,
+        )
+        self.assertTrue(
+            Distractor.objects.filter(
+                language="French",
+                word="bonjour",
+                core_vocab=True,
+            ).exists()
+        )
+
+    def test_update_module_accepts_change_permission(self):
+        self.create_staff_user_with_permission("change_module")
+
+        response = self.client.post(
+            reverse("staff:edit_module", kwargs={"pk": self.module.pk}),
+            {"name": "Foundations"},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("staff:manage_content"),
+            fetch_redirect_response=False,
+        )
+        self.module.refresh_from_db()
+        self.assertEqual(self.module.name, "Foundations")
+
+    def test_update_phrase_saves_and_redirects(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=self.module,
+        )
+
+        response = self.client.post(
+            reverse("staff:edit_phrase", kwargs={"pk": phrase.pk}),
+            {
+                "phrase": "salut",
+                "module": self.module.pk,
+                "language": "French",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("staff:manage_content"),
+            fetch_redirect_response=False,
+        )
+        phrase.refresh_from_db()
+        self.assertEqual(phrase.phrase, "salut")
+
+    def test_update_translation_recomputes_language_for_new_phrase(self):
+        french_phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=self.module,
+        )
+        english_phrase = Phrase.objects.create(
+            language="English",
+            phrase="hello",
+            module=self.module,
+        )
+        translation = Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=french_phrase,
+        )
+
+        response = self.client.post(
+            reverse("staff:edit_translation", kwargs={"pk": translation.pk}),
+            {"translation": "bonjour", "phrase": english_phrase.pk},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("staff:manage_content"),
+            fetch_redirect_response=False,
+        )
+        translation.refresh_from_db()
+        self.assertEqual(translation.phrase, english_phrase)
+        self.assertEqual(translation.language, "French")
+
+    def test_update_distractor_saves_changes(self):
+        distractor = Distractor.objects.create(
+            language="French",
+            word="bonjour",
+            core_vocab=False,
+        )
+
+        response = self.client.post(
+            reverse("staff:edit_distractor", kwargs={"pk": distractor.pk}),
+            {"language": "French", "word": "salut", "core_vocab": "on"},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("staff:manage_content"),
+            fetch_redirect_response=False,
+        )
+        distractor.refresh_from_db()
+        self.assertEqual(distractor.word, "salut")
+        self.assertTrue(distractor.core_vocab)
 
 
 class PhraseCsvTestViewTests(TestCase):
@@ -343,7 +579,7 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertEqual(response.context["phrases_to_be_deleted"], [deleted])
         self.assertContains(response, "The following 1 phrases will be deleted")
         self.assertContains(response, "change phrase) -&gt; Bonjour!")
-        self.assertContains(response, "Total changes that will be made: 3")
+        self.assertContains(response, "Total phrase objects that will be edited: 3")
 
     def test_get_preserves_phrase_case_and_ignores_module_case_only_differences(self):
         module = Module.objects.create(name="Basics")

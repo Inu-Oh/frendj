@@ -28,7 +28,7 @@
                     <option disabled selected value>Select a module to edit</option>
                     {% if modules %}{% for module in modules %}
                     <option value="{{ module.id }}">
-                        {{ module.name|title }} ({{ module.phrases_in_module.count }})
+                        {{ module.name|title }} ({{ module.phrase_count }})
                     </option>   
                     {% endfor %}{% endif %}
                 </select>

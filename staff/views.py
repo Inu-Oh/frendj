@@ -2,7 +2,7 @@ import os
 from csv import reader, DictWriter, Error as CSV_Error
 from json import loads, dumps
 from pathlib import Path
-from re import compile, match, UNICODE
+from re import compile, UNICODE
 from tempfile import NamedTemporaryFile
 
 from django.conf import settings
@@ -10,6 +10,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.db import IntegrityError, transaction
+from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -47,7 +48,9 @@ class StaffMenuView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context.update({
             'profile': get_object_or_404(Profile, user=self.request.user),
-            'modules': Module.objects.all().order_by('name'),
+            'modules': Module.objects.annotate(
+                phrase_count=Count('phrases_in_module')
+            ).order_by('name'),
             'phrases': Phrase.objects.all().order_by('phrase'),
             'translations': Translation.objects.all().order_by('translation'),
             'distractors': Distractor.objects.all().order_by('word'),
@@ -56,7 +59,7 @@ class StaffMenuView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
 
 
 # Four views for adding new content
-class CreateModuleView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
+class CreateModuleView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new modules to the database."""
 
     model = Module
@@ -64,12 +67,11 @@ class CreateModuleView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     permission_required = 'frendj.add_module'
     template_name = 'staff/add_module.html'
 
-    def form_valid(self, form):
-        self.object = form.save()
-        return redirect('staff:add_phrase', pk=self.object.pk)
+    def get_success_url(self):
+        return reverse('staff:add_phrase', kwargs={'pk': self.object.pk})
     
 
-class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
+class CreatePhraseView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrases to the database."""
 
     model = Phrase
@@ -110,7 +112,7 @@ class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
         return reverse('staff:add_phrase', kwargs={'pk': self.module.pk})
 
 
-class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
+class CreateTranslationView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrase translations to the database."""
 
     model = Translation
@@ -130,7 +132,7 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
         context.update({
             'module': phrase.module,
             'current_phrase': phrase,
-            'phrase_set': Phrase.objects.filter(module=phrase.module),
+            'phrase_set': phrase.module.phrases_in_module,
             'translations': Translation.objects.filter(phrase=phrase),
             'translation_language': self.get_translation_language(phrase),
         })
@@ -139,7 +141,7 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
     def form_valid(self, form):
         phrase = self.get_phrase()
         form.instance.phrase = phrase
-        form.instance.language = self.get_translation_language(phrase),
+        form.instance.language = self.get_translation_language(phrase)
         return super().form_valid(form)
     
 
@@ -147,35 +149,35 @@ class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateV
         return reverse('staff:add_translation', kwargs={'pk': self.kwargs['pk']})
 
 
-class CreateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
-    """Admin page. Adds new phrase translations to the database."""
+class CreateDistractorView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, CreateView):
+    """Admin page. Adds new distractor to the database."""
 
     model = Distractor
     form_class = DistractorForm
-    permission_required = 'frendj.change_distractor'
+    permission_required = 'frendj.add_distractor'
     template_name = 'staff/edit_distractor.html'
     success_url = reverse_lazy('staff:manage_content')
 
 
 # Four views for editing content
-class UpdateModuleView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
+class UpdateModuleView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits modules in the database."""
 
     model = Module
     form_class = ModuleForm
-    permission_required = 'frendj.add_module'
+    permission_required = 'frendj.change_module'
     template_name = 'staff/edit_module.html'
     success_url = reverse_lazy('staff:manage_content')
 
 
-class UpdatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
+class UpdatePhraseView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrases in the database."""
 
     model = Phrase
     form_class = UpdatePhraseForm
     permission_required = 'frendj.change_phrase'
     template_name = 'staff/edit_phrase.html'
-    reverse_lazy('staff:manage_content')
+    success_url = reverse_lazy('staff:manage_content')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -186,7 +188,7 @@ class UpdatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
         return context
 
 
-class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
+class UpdateTranslationView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrase translations in the database."""
 
     model = Translation
@@ -206,12 +208,13 @@ class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateV
         return context
 
     def form_valid(self, form):
-        form.instance.language = self.object.language
+        language = "French" if form.cleaned_data['phrase'].language == "English" else "English"
+        form.instance.language = language
         return super().form_valid(form)
 
 
-class UpdateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
-    """Admin page. Adds new phrase translations to the database."""
+class UpdateDistractorView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
+    """Admin page. Edits distractors in the database."""
     model = Distractor
     form_class = DistractorForm
     permission_required = 'frendj.change_distractor'
@@ -220,7 +223,7 @@ class UpdateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, UpdateVi
     
 
 # Two views for mass database updates from CSV to SQL
-class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
+class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, View):
     """
     Admin page. Tests whether import_data.csv is correctly populated to mass edit data.
     Otherwise it provides feedback on errors that need correction.
@@ -533,7 +536,7 @@ class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
         return redirect(reverse_lazy('staff:phrase_import'))
 
 
-class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
+class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_data.csv. If the CSV is free of errors, POST updates the SQL database.
@@ -972,7 +975,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
         return redirect(reverse_lazy('frendj:glossary'))
 
 
-class DistractorCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
+class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. Tests whether import_distractos.csv is correctly populated to mass
     edit DB data. Otherwise it provides feedback on errors that need correction.
@@ -1194,7 +1197,7 @@ class DistractorCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, ListVie
         return redirect(reverse_lazy('staff:distractor_import'))
 
 
-class DistractorCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView):
+class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_distractor.csv. If the CSV is free of errors, POST updates the Postgres DB.
