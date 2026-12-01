@@ -113,55 +113,38 @@ class CreatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
 class CreateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
     """Admin page. Adds new phrase translations to the database."""
 
+    model = Translation
+    form_class = CreateTranslationForm
     permission_required = 'frendj.add_translation'
     template_name = 'staff/add_translation.html'
-    
-    def get(self, request, pk):
-        phrase = get_object_or_404(Phrase, pk=pk)
-        phrase_lang = phrase.language
-        translation_lang = "French" if phrase_lang == "English" else "English"
-        module = phrase.module
-        phrase_set = Phrase.objects.filter(module=module)
-        translations = Translation.objects.filter(phrase=phrase)
-        
-        form = CreateTranslationForm()
-        context = {
-            'form': form,
-            'module': module,
+
+    def get_phrase(self):
+        return get_object_or_404(Phrase, pk=self.kwargs['pk'])
+
+    def get_translation_language(self, phrase):
+        return "French" if phrase.language == "English" else "English"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        phrase = self.get_phrase()
+        context.update({
+            'module': phrase.module,
             'current_phrase': phrase,
-            'phrase_set': phrase_set,
-            'translations': translations,
-            'translation_language': translation_lang,
-        }
-        return render(request, self.template_name, context)
+            'phrase_set': Phrase.objects.filter(module=phrase.module),
+            'translations': Translation.objects.filter(phrase=phrase),
+            'translation_language': self.get_translation_language(phrase),
+        })
+        return context
+
+    def form_valid(self, form):
+        phrase = self.get_phrase()
+        form.instance.phrase = phrase
+        form.instance.language = self.get_translation_language(phrase),
+        return super().form_valid(form)
     
-    def post(self, request, pk):
-        form = CreateTranslationForm(request.POST)
-        phrase = get_object_or_404(Phrase, pk=pk)
-        phrase_lang = phrase.language
-        translation_lang = "French" if phrase_lang == "English" else "English"
 
-        if not form.is_valid():
-            module = phrase.module
-            phrase_set = Phrase.objects.filter(module=module)
-            translations = Translation.objects.filter(phrase=phrase)
-            
-            context = {
-                'form': form,
-                'module': module,
-                'current_phrase': phrase,
-                'phrase_set': phrase_set,
-                'translations': translations,
-                'translation_language': translation_lang,
-            }
-            return render(request, self.template_name, context)
-
-        translation = form.save(commit=False)
-        translation.phrase = phrase
-        translation.language = translation_lang
-        translation.save()
-
-        return redirect(reverse_lazy('staff:add_translation', kwargs={'pk': pk}))
+    def get_success_url(self):
+        return reverse('staff:add_translation', kwargs={'pk': self.kwargs['pk']})
 
 
 class CreateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, CreateView):
@@ -188,70 +171,43 @@ class UpdateModuleView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
 class UpdatePhraseView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrases in the database."""
 
+    model = Phrase
+    form_class = UpdatePhraseForm
     permission_required = 'frendj.change_phrase'
     template_name = 'staff/edit_phrase.html'
-    
-    def get(self, request, pk):        
-        phrase = get_object_or_404(Phrase, pk=pk)
-        form = UpdatePhraseForm(instance=phrase)
-        module = Module.objects.get(name=phrase.module)
-        context = {'form': form, 'module': module, 'phrase': phrase}
-        return render(request, self.template_name, context)
-    
-    def post(self, request, pk):
-        phrase = get_object_or_404(Phrase, pk=pk)
-        form = UpdatePhraseForm(request.POST, instance=phrase)
+    reverse_lazy('staff:manage_content')
 
-        if not form.is_valid():
-            module = Module.objects.get(name=phrase.module)
-            context = {'form': form, 'module': module, 'phrase': phrase}
-            return render(request, self.template_name, context)
-
-        form.save()
-        return redirect(reverse_lazy('staff:manage_content'))
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'phrase': self.object,
+            'module': self.object.module
+        })
+        return context
 
 
 class UpdateTranslationView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
     """Admin page. Edits phrase translations in the database."""
 
+    model = Translation
+    form_class = UpdateTranslationForm
     permission_required = 'frendj.change_translation'
     template_name = 'staff/edit_translation.html'
-    
-    def get(self, request, pk):
-        translation = get_object_or_404(Translation, pk=pk)
-        translation_lang = translation.language
-        form = UpdateTranslationForm(instance=translation)
-        phrase = Phrase.objects.get(pk=translation.phrase.pk)
-        module = Module.objects.get(name=phrase.module)
-        context = {
-            'form': form,
-            'module': module,
-            'phrase': phrase,
-            'translation': translation,
-            'translation_language': translation_lang,
-        }
-        return render(request, self.template_name, context)
+    success_url = reverse_lazy('staff:manage_content')
 
-    def post(self, request, pk):
-        translation = get_object_or_404(Translation, pk=pk)
-        translation_lang = translation.language
-        form = UpdateTranslationForm(request.POST, instance=translation)
-        if not form.is_valid():
-            phrase = Phrase.objects.get(pk=translation.phrase.pk)
-            module = Module.objects.get(name=phrase.module)
-            context = {
-                'form': form,
-                'module': module,
-                'phrase': phrase,
-                'translation': translation,
-                'translation_language': translation_lang,
-            }
-            return render(request, self.template_name, context)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'module': self.object.phrase.module,
+            'phrase': self.object.phrase,
+            'translation': self.object,
+            'translation_language': self.object.language,
+        })
+        return context
 
-        translation = form.save(commit=False)
-        translation.language = translation_lang
-        form.save()
-        return redirect(reverse_lazy('staff:manage_content'))
+    def form_valid(self, form):
+        form.instance.language = self.object.language
+        return super().form_valid(form)
 
 
 class UpdateDistractorView(StaffRequiredMixin, PermissionRequiredMixin, UpdateView):
@@ -280,8 +236,12 @@ class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
     ]
     template_name = 'staff/phrase_csv_test.html'
 
+    # TODO - REVIEW if profile is still needed here
+    def get_profile(self):
+        return get_object_or_404(Profile, user=self.request.user)
+
     def get(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         test_form = CsvForm()
 
         context = {
@@ -291,7 +251,7 @@ class PhraseCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, View):
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         test_form = CsvForm(request.POST)
 
         if not test_form.is_valid():
@@ -674,8 +634,11 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
 
         return error
         
+    def get_profile(self):
+        return get_object_or_404(Profile, user=self.request.user)
+
     def get(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         phrases = Phrase.objects.all()
         translations = Translation.objects.all()
         update_form = CsvForm()
@@ -761,7 +724,7 @@ class PhraseCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListView)
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
@@ -1021,8 +984,11 @@ class DistractorCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, ListVie
     ]
     template_name = 'staff/distractor_csv_test.html'
 
+    def get_profile(self):
+        return get_object_or_404(Profile, user=self.request.user)
+
     def get(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         test_form = CsvForm()
 
         context = {
@@ -1032,7 +998,7 @@ class DistractorCsvTestView(StaffRequiredMixin, PermissionRequiredMixin, ListVie
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         test_form = CsvForm(request.POST)
 
         if not test_form.is_valid():
@@ -1305,8 +1271,11 @@ class DistractorCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListV
 
         return error
 
+    def get_profile(self):
+        return get_object_or_404(Profile, user=self.request.user)
+
     def get(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         distractors = Distractor.objects.all()
         update_form = CsvForm()
 
@@ -1374,7 +1343,7 @@ class DistractorCsvImportView(StaffRequiredMixin, PermissionRequiredMixin, ListV
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = Profile.objects.get(user=request.user)
+        profile = self.get_profile()
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
