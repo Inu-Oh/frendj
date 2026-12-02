@@ -6,4 +6,4 @@ class FrendjConfig(AppConfig):
     name = 'frendj'
 
     def ready(self):
-        from . import signals
+        from . import signals # noqa: F401

@@ -271,45 +271,41 @@ class GlossaryView(LoginRequiredMixin, ListView):
     Searches and list all phrases in the database along with their translations.
     Displays summary of user progress
     """
+
+    model = Phrase
     template_name = 'frendj/glossary.html'
 
-    def get(self, request):
-        profile = Profile.objects.get(user=request.user)
-        user_strengths = list(
-            UserPhraseStrength.objects.filter(user=request.user)
-        )
-        strength_by_phrase_id = {
-            user_strength.phrase_id: user_strength
-            for user_strength in user_strengths
-        }
-
-        learned_phrase_count = sum(
-            1 for user_strength in user_strengths if user_strength.learned
-        )
-        phrase_count = Phrase.objects.count()
-        phrases = (
-            Phrase.objects
+    def get_queryset(self):
+        queryset = (
+            super().get_queryset()
             .select_related('module')
             .prefetch_related('phrase_translations')
             .order_by('phrase')
         )
-        progress = round( (learned_phrase_count * 100) / phrase_count ) if phrase_count else 0
-
-        search = request.GET.get("search", False)
-        if search:
-            phrases = phrases.filter(
-                Q(phrase__icontains=search)
-                | Q(phrase_translations__translation__icontains=search)
+        self.search = self.request.GET.get("search", False)
+        if self.search:
+            queryset = queryset.filter(
+                Q(phrase__icontains=self.search)
+                | Q(phrase_translations__translation__icontains=self.search)
             ).distinct()
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        user_strengths = list(
+            UserPhraseStrength.objects.filter(user=self.request.user)
+        )
+        strength_by_phrase_id = {us.phrase_id: us for us in user_strengths}
+        learned_phrase_count = sum(1 for us in user_strengths if us.learned)
+
+        # Get progress data on all phrases
+        phrase_count = Phrase.objects.count()
+        progress = round( (learned_phrase_count * 100) / phrase_count ) if phrase_count else 0   
 
         # Make a searchable dictionary of phrases with their related strengths and translations
         phrase_data = []
-        strength_data = {
-            'learned': learned_phrase_count,
-            'total': sum(usr_s.strength for usr_s in user_strengths if usr_s.learned),
-        }
-        for phrase in phrases:
-            user_strength = strength_by_phrase_id[phrase.id]
+        for phrase in self.object_list:
+            user_strength = strength_by_phrase_id.get(phrase.id)
             phrase_data.append({
                 "phrase": phrase.phrase,
                 "id": phrase.id,
@@ -320,24 +316,28 @@ class GlossaryView(LoginRequiredMixin, ListView):
                     translation.translation
                     for translation in phrase.phrase_translations.all()
                 ],
-                "learned": user_strength.learned,
-                "strength": user_strength.strength,
+                "learned": user_strength.learned if user_strength else False,
+                "strength": user_strength.strength if user_strength else 0,
             })
 
-        strength_data['average'] = round(
-            strength_data['total'] / learned_phrase_count
-        ) if (learned_phrase_count > 0) else None
+        strength_total = sum(us.strength for us in user_strengths if us.learned)
+        strength_data = {
+            'learned': learned_phrase_count,
+            'total': strength_total,
+            'average': round(strength_total / learned_phrase_count) if learned_phrase_count > 0 else None,
+        }
 
-        context = {
+        context.update({
             'phrase_data': phrase_data,
-            'profile': profile,
+            'profile': get_profile(self.request),
             'progress': progress,
-            'search': search,
+            'search': self.search,
             'phrase_count': phrase_count,
             'strength_data': strength_data,
             'testing_view': None,
-        }
-        return render(request, self.template_name, context)
+        })
+        return context
+    
 
 class ModulesView(LoginRequiredMixin, ListView):
     """Displays all available and completed modules as button links to learning exercises"""
