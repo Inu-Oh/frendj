@@ -614,6 +614,61 @@ class ModulesViewTestCase(TestCase):
         self.assertIsInstance(annotated_module.progress, int)
         self.assertEqual(annotated_module.progress, 17)
 
+    def test_search_filters_modules_case_insensitively(self):
+        Module.objects.create(name="French Basics")
+        Module.objects.create(name="English Basics")
+
+        response = self.client.get(
+            reverse("frendj:modules"),
+            {"search": "FRENCH"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        names = [module.name for module in response.context["modules"]]
+        self.assertEqual(names, ["French Basics"])
+        self.assertEqual(response.context["search"], "FRENCH")
+
+    def test_search_returns_modules_containing_matching_phrases(self):
+        matching_module = Module.objects.create(name="Travel")
+        other_module = Module.objects.create(name="Dining")
+        Phrase.objects.create(
+            language="French",
+            phrase="Bonjour, comment allez-vous?",
+            module=matching_module,
+        )
+        Phrase.objects.create(
+            language="French",
+            phrase="Bonjour, au revoir",
+            module=matching_module,
+        )
+        Phrase.objects.create(
+            language="French",
+            phrase="Un verre d'eau",
+            module=other_module,
+        )
+
+        response = self.client.get(
+            reverse("frendj:modules"),
+            {"search": "BONJOUR"},
+        )
+
+        names = [module.name for module in response.context["modules"]]
+        self.assertEqual(names, ["Travel"])
+
+    def test_module_completion_message_is_consumed_once(self):
+        session = self.client.session
+        session["module_complete_msg"] = "<p>Module complete</p>"
+        session.save()
+
+        response = self.client.get(reverse("frendj:modules"))
+
+        self.assertContains(response, "Module complete")
+        self.assertNotIn("module_complete_msg", self.client.session)
+
+        response = self.client.get(reverse("frendj:modules"))
+
+        self.assertNotContains(response, "Module complete")
+
 
 class LoginStrengthDecaySignalTests(TestCase):
 

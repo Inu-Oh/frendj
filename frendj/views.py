@@ -341,78 +341,82 @@ class GlossaryView(LoginRequiredMixin, ListView):
 
 class ModulesView(LoginRequiredMixin, ListView):
     """Displays all available and completed modules as button links to learning exercises"""
-    
-    template_name = 'frendj/modules.html'
 
-    def get(self, request):
-        profile = Profile.objects.get(user = request.user)
-        user_phrase_data = UserPhraseStrength.objects.filter(user=request.user)
-        phrase_counts = user_phrase_data.aggregate(
-            unlearned=Count('pk', filter=Q(learned=False)),
-            learned=Count('pk', filter=Q(learned=True)),
-        )
-        total = phrase_counts['unlearned'] + phrase_counts['learned']
-        progress = round( (phrase_counts['learned'] * 100) / total ) if total else 0
+    model = Module
+    template_name = 'frendj/modules.html'
+    context_object_name = "modules"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        self.search = self.request.GET.get("search", "").strip()
         unlearned_phrases = UserPhraseStrength.objects.filter(
-            user=request.user,
+            user=self.request.user,
             learned=False,
-            phrase__module_id=OuterRef('pk'),
+            phrase__module_id=OuterRef("pk"),
         )
-        modules = Module.objects.annotate(
-            phrase_count=Count('phrases_in_module', distinct=True),
+
+        queryset = queryset.annotate(
+            phrase_count=Count("phrases_in_module", distinct=True),
             learned_phrase_count=Count(
-                'phrases_in_module__userphrasestrength',
+                "phrases_in_module__userphrasestrength",
                 filter=Q(
-                    phrases_in_module__userphrasestrength__user=request.user,
+                    phrases_in_module__userphrasestrength__user=self.request.user,
                     phrases_in_module__userphrasestrength__learned=True,
                 ),
                 distinct=True,
             ),
             progress=Cast(
                 Round(
-                    F('learned_phrase_count') * Value(100.0)
-                    / NullIf(F('phrase_count'), Value(0))
+                    F("learned_phrase_count") * Value(100.0)
+                    / NullIf(F("phrase_count"), Value(0))
                 ),
                 output_field=IntegerField(),
             ),
             total_strength=Sum(
-                'phrases_in_module__userphrasestrength__strength',
+                "phrases_in_module__userphrasestrength__strength",
                 filter=Q(
-                    phrases_in_module__userphrasestrength__user=request.user,
+                    phrases_in_module__userphrasestrength__user=self.request.user,
                     phrases_in_module__userphrasestrength__learned=True,
                 ),
             ),
             strength=ExpressionWrapper(
                 Round(
-                    F('total_strength')
-                    / NullIf(F('learned_phrase_count'), Value(0)),
+                    F("total_strength")
+                    / NullIf(F("learned_phrase_count"), Value(0)),
                 ),
                 output_field=IntegerField(),
             ),
             has_unlearned_phrase=Exists(unlearned_phrases),
-        ).order_by('name')
+        ).order_by("name")
 
-        if msg := request.session.get('module_complete_msg'):
-            module_complete_msg = msg
-            del request.session['module_complete_msg']
-        else:
-            module_complete_msg = ""
+        if self.search:
+            queryset = queryset.filter(
+                Q(name__icontains=self.search)
+                | Q(phrases_in_module__phrase__icontains=self.search)
+            ).distinct()
+        return queryset
 
-        # Filter for search query in the database
-        search = request.GET.get("search", False)
-        if search:
-            modules = modules.filter(name__icontains=search)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        profile = get_profile(self.request)
+        user_phrase_data = UserPhraseStrength.objects.filter(user=self.request.user)
+        phrase_counts = user_phrase_data.aggregate(
+            unlearned=Count("pk", filter=Q(learned=False)),
+            learned=Count("pk", filter=Q(learned=True)),
+        )
+        total = phrase_counts["unlearned"] + phrase_counts["learned"]
+        progress = round((phrase_counts["learned"] * 100) / total) if total else 0
+        module_complete_msg = self.request.session.pop("module_complete_msg", "")
 
-        context = {
-            'profile': profile,
-            'learned_phrase_count': phrase_counts['learned'],
-            'progress': progress,
-            'modules': modules,
-            'module_complete_msg': module_complete_msg,
-            'testing_view': None,
-            'search': search,
-        }
-        return render(request, self.template_name, context)
+        context.update({
+            "profile": profile,
+            "learned_phrase_count": phrase_counts["learned"],
+            "progress": progress,
+            "module_complete_msg": module_complete_msg,
+            "testing_view": None,
+            "search": self.search,
+        })
+        return context
 
 
 class LearnView(LoginRequiredMixin, View):
