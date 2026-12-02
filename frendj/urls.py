@@ -6,9 +6,6 @@ urlpatterns = [
     # Home page
     path('', views.Home.as_view(), name='home'),
 
-    # Recalculate user phrase strength after each login
-    path('reset/', views.ResetView.as_view(), name='reset'),
-
     # Dictionary view
     path('glossary', views.GlossaryView.as_view(), name='glossary'),
 

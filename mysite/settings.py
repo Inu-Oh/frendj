@@ -155,7 +155,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Login and logout redirect setting
 LOGOUT_REDIRECT_URL = '/'
-LOGIN_REDIRECT_URL = '/reset/'
+LOGIN_REDIRECT_URL = '/'
 
 # TODO - Decide whether to keep rest framework setting
 REST_FRAMEWORK = {

@@ -266,34 +266,6 @@ class Home(LoginRequiredMixin, TemplateView):
         return context
 
 
-class ResetView(LoginRequiredMixin, UpdateView):
-    """Resets the user's strength for all phrases after each login and redirects home."""
-    # Recalculates user phrase after each login based on time elapsed. Login redirects
-    # here. The form autosubmits, post updates all user scores then redirects home.
-    template_name = 'frendj/reset.html'
-
-    # Login redirects to get and hidden form in template redirects to post.
-    def get(self, request):
-        return render(request, self.template_name)
-
-    # Post view updates user phrase strenght objecs.
-    def post(self, request):
-        now = timezone.now() # prefer this if updated_at is timezone-aware
-
-        UserPhraseStrength.objects.filter(
-            learned=True,
-            user=request.user,
-            updated_at__lt=now - timedelta(days=1),
-        ).update(
-            strength=Greatest(
-                Value(0),
-                F('strength') - ExtractDay(now - F('updated_at')),
-            ),
-            updated_at=now
-        )
-        return redirect('frendj:home')
-
-
 class GlossaryView(LoginRequiredMixin, ListView):
     """
     Searches and list all phrases in the database along with their translations.

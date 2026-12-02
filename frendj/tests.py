@@ -615,10 +615,14 @@ class ModulesViewTestCase(TestCase):
         self.assertEqual(annotated_module.progress, 17)
 
 
-class ResetViewTestCase(TestCase):
+class LoginStrengthDecaySignalTests(TestCase):
 
     def setUp(self):
-        self.user = User.objects.create_user(username="reset-user")
+        self.user = User.objects.create_user(
+            username="reset-user",
+            email="reset-user@example.com",
+            password="password",
+        )
         self.other_user = User.objects.create_user(username="other-reset-user")
         module = Module.objects.create(name="Reset Test Module")
         self.phrases = [
@@ -627,9 +631,8 @@ class ResetViewTestCase(TestCase):
             )
             for index in range(5)
         ]
-        self.client.force_login(self.user)
 
-    def test_post_decays_only_eligible_phrases_by_elapsed_whole_days(self):
+    def test_login_decays_only_eligible_phrases_by_elapsed_whole_days(self):
         now = timezone.now()
         decayed = UserPhraseStrength.objects.create(
             user=self.user, phrase=self.phrases[0], learned=True, strength=28
@@ -639,6 +642,9 @@ class ResetViewTestCase(TestCase):
         )
         recent = UserPhraseStrength.objects.create(
             user=self.user, phrase=self.phrases[2], learned=True, strength=80
+        )
+        unlearned = UserPhraseStrength.objects.create(
+            user=self.user, phrase=self.phrases[3], learned=False, strength=60
         )
         other_user_phrase = UserPhraseStrength.objects.create(
             user=self.other_user, phrase=self.phrases[4], learned=True, strength=80
@@ -652,23 +658,35 @@ class ResetViewTestCase(TestCase):
         UserPhraseStrength.objects.filter(pk=recent.pk).update(
             updated_at=now - timedelta(hours=12)
         )
+        UserPhraseStrength.objects.filter(pk=unlearned.pk).update(
+            updated_at=now - timedelta(days=3)
+        )
         UserPhraseStrength.objects.filter(pk=other_user_phrase.pk).update(
             updated_at=now - timedelta(days=3)
         )
 
-        with patch("frendj.views.timezone.now", return_value=now):
-            response = self.client.post(reverse("frendj:reset"))
+        with patch("frendj.signals.timezone.now", return_value=now):
+            response = self.client.post(
+                reverse("accounts:login"),
+                {"username": self.user.username, "password": "password"},
+            )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
         decayed.refresh_from_db()
         clamped.refresh_from_db()
         recent.refresh_from_db()
+        unlearned.refresh_from_db()
         other_user_phrase.refresh_from_db()
         self.assertEqual(decayed.strength, 25)
         self.assertEqual(decayed.updated_at, now)
         self.assertEqual(clamped.strength, 0)
         self.assertEqual(clamped.updated_at, now)
         self.assertEqual(recent.strength, 80)
+        self.assertEqual(unlearned.strength, 60)
         self.assertEqual(other_user_phrase.strength, 80)
 
 
