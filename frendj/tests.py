@@ -16,6 +16,98 @@ from .views import feedback, get_distractors
 User = get_user_model()
 
 
+class HomeViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="home-user",
+            email="home-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(user=self.user, name="Home User")
+        self.client.force_login(self.user)
+
+    def test_get_clears_quiz_session_data_and_resets_quiz_counts(self):
+        session_data = {
+            "phrase_id": 12,
+            "xp_reward": 5,
+            "response_accuracy": False,
+            "user_phrase_strength_id": 34,
+            "feedback_html": "<p>Feedback</p>",
+            "matched_translation": "Bonjour",
+            "testing_view": "frendj:practice",
+            "module_strength": 0,
+            "test_count": 8,
+            "correct_count": 6,
+        }
+        session = self.client.session
+        session.update(session_data)
+        session.save()
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertEqual(response.status_code, 200)
+        session = self.client.session
+        for key in session_data:
+            if key not in {"test_count", "correct_count"}:
+                self.assertNotIn(key, session)
+        self.assertEqual(session["test_count"], 1)
+        self.assertEqual(session["correct_count"], 0)
+
+    def test_get_consumes_quiz_completion_message_once(self):
+        session = self.client.session
+        session["quiz_complete_msg"] = "Practice quiz done!"
+        session.save()
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertContains(response, "Practice quiz done!")
+        self.assertNotIn("quiz_complete_msg", self.client.session)
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertNotContains(response, "Practice quiz done!")
+
+    def test_context_calculates_only_current_users_progress(self):
+        module = Module.objects.create(name="Home Test")
+        learned_phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        unlearned_phrase = Phrase.objects.create(
+            language="French",
+            phrase="salut",
+            module=module,
+        )
+        UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=learned_phrase,
+            learned=True,
+        )
+        UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=unlearned_phrase,
+            learned=False,
+        )
+        another_user = User.objects.create_user(
+            username="another-home-user",
+            email="another-home-user@example.com",
+            password="password",
+        )
+        UserPhraseStrength.objects.create(
+            user=another_user,
+            phrase=learned_phrase,
+            learned=False,
+        )
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertEqual(response.context["profile"], self.profile)
+        self.assertEqual(response.context["learned_phrase_count"], 1)
+        self.assertEqual(response.context["unlearned_phrase_count"], 1)
+        self.assertEqual(response.context["progress"], 50)
+
+
 class ModuleTestCase(TestCase):
 
     def setUp(self):

@@ -4,7 +4,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, OuterRef, Q, Sum, Value
 from django.db.models.functions import Cast, ExtractDay, Greatest, NullIf, Round
 from django.http import HttpResponseRedirect
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.urls import reverse_lazy
@@ -29,12 +29,8 @@ PLUS_2_XP, PLUS_5_XP, PLUS_9_XP, QUIZ_LENGTH, RESET_TEST_COUNT, RESET_SCORE = 2,
 
 
 def clear_session_data(request, *previous_question_data) -> None:
-    if request.session.get(previous_question_data[0]):
-        for data_key in previous_question_data:
-            try:
-                del request.session[data_key]
-            except KeyError:
-                print(f'Exception Did not clear {data_key} from session.')
+    for data_key in previous_question_data:
+        request.session.pop(data_key, None)
 
 
 def end_quiz(request, quiz_name) -> HttpResponseRedirect:
@@ -60,15 +56,6 @@ def eval_answer(raw_answer: str, correct_translation: str) -> tuple[float, int]:
     reference = normalize(correct_translation)
     matcher = SequenceMatcher(None, a=answer, b=reference)
     score = matcher.ratio() * 100
-
-    # error_count = 0 # TODO Reincorporate into score or delete
-    # for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-    #     if tag == "replace":
-    #         error_count += max(i2 - i1, j2 - j1)
-    #     elif tag == "delete":
-    #         error_count += i2 - i1
-    #     elif tag == "insert":
-    #         error_count += j2 - j1
 
     return score
 
@@ -205,6 +192,10 @@ def get_distractors(language):
     return core_words + non_core_words
 
 
+def get_profile(request):
+    return get_object_or_404(Profile, user=request.user)
+
+
 def match_answer(form, translations):
     # Set up all data needed to evaluate the user answer
     raw_answer = form.cleaned_data['answer'].strip()
@@ -231,45 +222,48 @@ class Home(LoginRequiredMixin, TemplateView):
 
     template_name = 'frendj/home.html'
 
-    def get(self, request):
-        profile = Profile.objects.get(user=request.user)
-
-        # Add Quiz completion message to context if present
-        if msg := request.session.get('quiz_complete_msg'):
-            quiz_complete_msg = msg
-            del request.session['quiz_complete_msg']
-        else:
-            quiz_complete_msg = ""
-        
+    # Test count for Practice, Review and Accent quizzes is set here. It is incremented and deleted
+    # in respective quiz Views. This circumvents Django bug that fails to delete session data.
+    def get(self, request, *args, **kwargs):
         # Delete session data from exercises if it exists
-        session_data_keys = ['phrase', 'module_id', 'xp_reward', 'response_accuracy', 
-            'user_phrase_strength_id', 'phrase_language', 'feedback_html',
-            'matched_translation', 'testing_view', 'module_strength']
+        session_data_keys = [
+            'phrase_id',
+            'xp_reward',
+            'response_accuracy',
+            'user_phrase_strength_id',
+            'feedback_html',
+            'matched_translation',
+            'testing_view',
+            'module_strength',
+        ]
         clear_session_data(request, *session_data_keys)
-        # Test count for Practice, Review and Accent Quiz views is set here, incremented
-        # and deleted in respective Quiz view. This circumvents Django bug that fails to delete session data.
+        # Reset test score and count
         request.session.update({
             'test_count': RESET_TEST_COUNT,
             'correct_count': RESET_SCORE
         })
-        
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # Add Quiz completion message to context if present
+        quiz_complete_msg = self.request.session.pop('quiz_complete_msg', "")
         # Get phrase counts and progress data. Set dummy 
         phrase_counts = UserPhraseStrength.objects.aggregate(
-            unlearned=Count('pk', filter=Q(learned=False, user=request.user)),
-            learned=Count('pk', filter=Q(learned=True, user=request.user)),
+            unlearned=Count('pk', filter=Q(learned=False, user=self.request.user)),
+            learned=Count('pk', filter=Q(learned=True, user=self.request.user)),
         )
         total = phrase_counts['learned'] + phrase_counts['unlearned']
         progress = round( (phrase_counts['learned'] * 100) / total ) if total > 0 else 0
-
-        context = {
-            'profile': profile,
+        context.update({
+            'profile': get_profile(self.request),
             'unlearned_phrase_count': phrase_counts['unlearned'],
             'learned_phrase_count': phrase_counts['learned'],
             'progress': progress,
             'quiz_complete_msg': quiz_complete_msg,
             'testing_view': None,
-        }
-        return render(request, self.template_name, context)
+        })
+        return context
 
 
 class ResetView(LoginRequiredMixin, UpdateView):
@@ -375,6 +369,7 @@ class GlossaryView(LoginRequiredMixin, ListView):
 
 class ModulesView(LoginRequiredMixin, ListView):
     """Displays all available and completed modules as button links to learning exercises"""
+    
     template_name = 'frendj/modules.html'
 
     def get(self, request):
