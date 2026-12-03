@@ -659,7 +659,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         # Compare CSV data with database content and get stats
         stored_phrase_count = phrases.count()
         total = 0
-        changed = []
+        phrase_changes = []
         phrases_edited = 0
         new = []
         csv_phrase_ids = []
@@ -678,15 +678,15 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 phrase_to_be_edited = False
                 phrase = phrases.get(pk=item['phrase_id'])
                 if phrase.language != item['phrase_lang']:
-                    changed.append(f"{phrase} (change language): {phrase.language} -> {item['phrase_lang']}")
+                    phrase_changes.append(f"{phrase} (change language): {phrase.language} -> {item['phrase_lang']}")
                     phrase_to_be_edited = True
                 if phrase.phrase != item["phrase"]:
-                    changed.append(f"{phrase} (change phrase) -> {item['phrase']}")
+                    phrase_changes.append(f"{phrase} (change phrase) -> {item['phrase']}")
                     phrase_to_be_edited = True
                 # TODO - add logic for phrases that will be deleted
                 current_module_name = phrase.module.name if phrase.module else ""
                 if current_module_name.casefold() != item['module_name'].casefold():
-                    changed.append(f"{phrase} (change module): {current_module_name} -> {item['module_name']}")
+                    phrase_changes.append(f"{phrase} (change module): {current_module_name} -> {item['module_name']}")
                     phrase_to_be_edited = True
                 # Create sets to compare changes to each phrase's translations
                 old_translations = set()
@@ -695,34 +695,30 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 for translation in phrase_translations:
                     old_translations.add(translation.translation)
                 if old_translations != new_translations:
-                    changed.append(f"{phrase.phrase} (change translations): {', '.join(old_translations)} -> {', '.join(new_translations)}")
+                    phrase_changes.append(f"{phrase.phrase} (change translations): {', '.join(old_translations)} -> {', '.join(new_translations)}")
                     phrase_to_be_edited = True
                 if phrase_to_be_edited:
                     phrases_edited += 1
 
-        # Count and track the disractors and modules that will be deleted from the database
-        phrases_to_be_deleted = []
-        for phrase in phrases:
-            if phrase.pk not in csv_phrase_ids:
-                phrases_to_be_deleted.append(phrase)
-        to_be_deleted_count = len(phrases_to_be_deleted)
-
+        # Count and track the phrases and modules that will be deleted from the database
+        phrases_to_be_deleted = [p for p in phrases if p.pk not in csv_phrase_ids]
         stored_modules = list(Module.objects.values_list('name', flat=True))
         csv_modules = {item['module_name'].casefold() for item in data_list}
-        deleted_modules_count = len([m for m in stored_modules if m.casefold() not in csv_modules])
+        modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
 
         context = {
             'profile': profile,
             'update_form': update_form,
             'stored_phrase_count': stored_phrase_count,
-            'total_added': len(new),
+            'new_phrase_count': len(new),
             'added_phrases': new,
-            'total_edits': len(changed),
+            'total_changes_to_phrases': len(phrase_changes),
             'phrases_edited': phrases_edited,
-            'changed_phrases': changed,
-            'total_deletions': to_be_deleted_count,
+            'phrase_changes': phrase_changes,
+            'deleted_phrase_count': len(phrases_to_be_deleted),
             'phrases_to_be_deleted': phrases_to_be_deleted,
-            'deleted_modules_count': deleted_modules_count
+            'deleted_modules_count': len(modules_to_be_deleted),
+            'modules_to_be_deleted': modules_to_be_deleted,
         }
         return render(request, self.template_name, context)
 

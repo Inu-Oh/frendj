@@ -29,24 +29,34 @@
                     {% if phrases_to_be_deleted %}
                         <div class="w-100 py-3">
                             <span class="text-danger fw-bolder">
-                                The following {{ total_deletions }} phrases will be deleted from the database:
+                                The following {{ deleted_phrase_count }} phrases will be deleted from the database:
                             </span>
                             {% for phrase in phrases_to_be_deleted %}
                                 <p class="my-2">{{ forloop.counter }}. {{ phrase }}</p>
                             {% endfor %}
                         </div>
                     {% endif %}
-                    {% if total_edits > 0 %}
+                    {% if modules_to_be_deleted %}
+                        <div class="w-100 py-3">
+                            <span class="text-danger fw-bolder">
+                                The following {{ deleted_modules_count}} modules will be deleted from the database:
+                            </span>
+                            {% for module_name in modules_to_be_deleted %}
+                                <p class="my-2">{{ forloop.counter }}. {{ module_name }}</p>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    {% if total_changes_to_phrases > 0 %}
                         <div class="w-100 py-3">
                             <span class="text-danger fw-bolder">
                                 The following {{ phrases_edited }} phrases will be edited in the database:
                             </span>
-                            {% for phrase in changed_phrases %}
+                            {% for phrase in phrase_changes %}
                                 <p class="my-2">{{ forloop.counter }}. {{ phrase }}</p>
                             {% endfor %}
                         </div>
                     {% endif %}
-                    {% if total_added > 0 %}
+                    {% if new_phrase_count > 0 %}
                         <div class="w-100 py-3">
                             <span class="text-danger fw-bolder">
                                 The following phrases will be added to the database:
@@ -60,15 +70,15 @@
                     {% endif %}
                 </div>
                 <div class="col-6">
-                    <p class="fs-5">New phrases: {{ total_added }}<br>
+                    <p class="fs-5">New phrases: {{ new_phrase_count }}<br>
                         Phrases currently in the database: {{ stored_phrase_count }}<br>
-                        Phrases to be deleted: {{ total_deletions }}<br>
+                        Phrases to be deleted: {{ deleted_phrase_count }}<br>
                         Phrases that will be edited: {{ phrases_edited }}<br>
-                        Total phrase objects that will be edited: {{ total_edits }}
+                        Total changes made to phrase objects: {{ total_changes_to_phrases }}<br>
                         Modules that will be deleted: {{ deleted_modules_count }}<br>
                         
                     </p>
-                    {% if total_edits > 0 or total_added > 0 or total_deletions > 0 or deleted_modules_count > 0 %}
+                    {% if total_changes_to_phrases > 0 or new_phrase_count > 0 or deleted_phrase_count > 0 or deleted_modules_count > 0 %}
                         {% load crispy_forms_tags %}
                         <form action="" method="post" enctype="multipart/form-data"
                             class="csv-processing-form">

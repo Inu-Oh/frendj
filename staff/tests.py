@@ -571,15 +571,39 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "staff/phrase_import.html")
         self.assertEqual(response.context["stored_phrase_count"], 2)
-        self.assertEqual(response.context["total_added"], 1)
+        self.assertEqual(response.context["new_phrase_count"], 1)
         self.assertEqual(response.context["added_phrases"], [("Nouveau", "French")])
         self.assertEqual(response.context["phrases_edited"], 1)
-        self.assertEqual(response.context["total_edits"], 3)
-        self.assertEqual(response.context["total_deletions"], 1)
+        self.assertEqual(response.context["total_changes_to_phrases"], 3)
+        self.assertEqual(len(response.context["phrase_changes"]), 3)
+        self.assertEqual(response.context["deleted_phrase_count"], 1)
         self.assertEqual(response.context["phrases_to_be_deleted"], [deleted])
         self.assertContains(response, "The following 1 phrases will be deleted")
         self.assertContains(response, "change phrase) -&gt; Bonjour!")
-        self.assertContains(response, "Total phrase objects that will be edited: 3")
+        self.assertContains(response, "Total changes made to phrase objects: 3")
+
+    def test_get_summarizes_deleted_modules_separately(self):
+        retained_module = Module.objects.create(name="Basics")
+        deleted_module = Module.objects.create(name="Obsolete")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=retained_module,
+        )
+
+        response = self.get_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["modules_to_be_deleted"],
+            ["Obsolete"],
+        )
+        self.assertEqual(response.context["deleted_modules_count"], 1)
+        self.assertContains(response, "The following 1 modules will be deleted")
+        self.assertContains(response, "Obsolete")
 
     def test_get_preserves_phrase_case_and_ignores_module_case_only_differences(self):
         module = Module.objects.create(name="Basics")
@@ -600,7 +624,7 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["total_edits"], 0)
+        self.assertEqual(response.context["total_changes_to_phrases"], 0)
         self.assertEqual(response.context["phrases_edited"], 0)
         self.assertContains(response, "Nothing to change")
 
