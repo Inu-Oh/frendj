@@ -56,9 +56,13 @@ Browse all learning content directly with a search bar, including links to modul
 <img width="1320" height="668" alt="image" src="https://github.com/user-attachments/assets/7a02b5af-5d9c-4e07-8924-03bfe3952d52" />
 
 ### Mass edit pages to populate database from CSV files
-Import test form shows the changes that will be made or returns errors with CSV that need to be fixed before submitting
-IMAGE GOES HERE
-Submit form with preview of changes (shows smaller number of changes than would usually be processed)
+Test form activates a CSV test
+<img width="1384" height="683" alt="image" src="https://github.com/user-attachments/assets/08fcd87b-2dbc-4db4-8de3-da289d843492" />
+Error result with small sample of errors for correction
+<img width="1384" height="962" alt="image" src="https://github.com/user-attachments/assets/d6e53016-b82d-4ad6-875f-57d8f0dde65f" />
+Import submit form shows the changes that will be made or returns errors with CSV that need to be fixed before submitting
+<img width="1384" height="2007" alt="image" src="https://github.com/user-attachments/assets/95747ed4-e8cd-4c13-8263-e1f2db014fc1" />
+Submit form with preview of changes
 <img width="1440" height="908" alt="image" src="https://github.com/user-attachments/assets/0e4f0cb3-87e2-494e-8094-6d0d7118c2e3" />
 #### Post update success message
 <img width="1102" height="370" alt="image" src="https://github.com/user-attachments/assets/99bc2724-547b-496f-8814-ad25f397442b" />
