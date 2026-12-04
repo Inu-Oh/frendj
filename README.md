@@ -57,7 +57,7 @@ Browse all learning content directly with a search bar, including links to modul
 
 ### Mass edit pages to populate database from CSV files
 Import test form shows the changes that will be made or returns errors with CSV that need to be fixed before submitting
-<img width="1320" height="564" alt="image" src="https://github.com/user-attachments/assets/eef430f8-33fd-423e-8e46-65e57903da8b" />
+IMAGE GOES HERE
 Submit form with preview of changes (shows smaller number of changes than would usually be processed)
 <img width="1440" height="908" alt="image" src="https://github.com/user-attachments/assets/0e4f0cb3-87e2-494e-8094-6d0d7118c2e3" />
 #### Post update success message
