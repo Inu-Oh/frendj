@@ -467,7 +467,7 @@ class LearnView(LoginRequiredMixin, View):
                 f"<p class=\"fs-4\">Grade: {context['module_strength']}%</p>"
             )
             request.session['module_complete_msg'] = msg
-            return redirect(reverse_lazy('frendj:modules'))
+            return redirect(reverse_lazy('frendj:home'))
         return render(request, self.template_name, context)
 
     def get_context_data(self, request, pk, *, user_phrase_strength=None, form=None):
@@ -572,6 +572,8 @@ class BlockLearnView(LoginRequiredMixin, View):
     Test form. Prompts user to reorder scattered set of blocks to form
     valid translation of phrase.
     """
+
+    form_class = TestForm
     template_name = 'frendj/blocklearn.html'
 
     def _end_block_quiz(self, request, module, avg_strength):
