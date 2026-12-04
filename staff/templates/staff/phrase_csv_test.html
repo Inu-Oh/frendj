@@ -15,7 +15,7 @@
 <div class="app-page">
     {% if error_sections %}
         <div class="app-panel app-panel-content p-3 my-3">
-            <h2 class="text-danger">There were errors in the CSV</h2>
+            <h2 class="text-danger">There are errors in the CSV</h2>
             {% for section in error_sections %}
                 <section class="mb-4" aria-label="{{ section.title }}">
                     <h3 class="h5 text-danger">{{ section.title }}</h3>
