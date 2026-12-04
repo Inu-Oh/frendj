@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.db import IntegrityError
 from django.db.utils import DataError
+from django.db.models import QuerySet
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -106,6 +107,152 @@ class HomeViewTests(TestCase):
         self.assertEqual(response.context["learned_phrase_count"], 1)
         self.assertEqual(response.context["unlearned_phrase_count"], 1)
         self.assertEqual(response.context["progress"], 50)
+
+
+class LearnViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="learn-user",
+            email="learn-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(user=self.user, name="Learn User")
+        self.module = Module.objects.create(name="Learn Module")
+        self.client.force_login(self.user)
+        self.url = reverse("frendj:learn", kwargs={"pk": self.module.pk})
+
+    def create_phrase_strength(self, phrase_text, *, learned=False, strength=0):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase=phrase_text,
+            module=self.module,
+        )
+        return UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+            learned=learned,
+            strength=strength,
+        )
+
+    def test_get_displays_an_unlearned_phrase_and_module_progress(self):
+        learned = self.create_phrase_strength(
+            "Bonjour",
+            learned=True,
+            strength=88,
+        )
+        unlearned = self.create_phrase_strength("Salut")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["profile"], self.profile)
+        self.assertEqual(response.context["phrase"], unlearned.phrase)
+        self.assertEqual(response.context["phrase_count"], 2)
+        self.assertEqual(response.context["learned_count"], 1)
+        self.assertEqual(response.context["unlearned_count"], 1)
+        self.assertEqual(response.context["module_progress"], 50)
+        self.assertEqual(response.context["module_strength"], 88)
+        self.assertEqual(
+            self.client.session["user_phrase_strength_id"],
+            unlearned.pk,
+        )
+        self.assertNotEqual(learned.pk, unlearned.pk)
+
+    def test_get_redirects_when_module_has_no_unlearned_phrases(self):
+        self.create_phrase_strength("Bonjour", learned=True, strength=86)
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:modules"),
+            fetch_redirect_response=False,
+        )
+        self.assertIn("Learn module", self.client.session["module_complete_msg"])
+        self.assertIn("Grade: 86%", self.client.session["module_complete_msg"])
+
+    def test_invalid_post_keeps_the_current_phrase(self):
+        first = self.create_phrase_strength("Bonjour")
+        current = self.create_phrase_strength("Salut")
+        session = self.client.session
+        session["user_phrase_strength_id"] = current.pk
+        session.save()
+
+        original_order_by = QuerySet.order_by
+
+        def order_unlearned_by_pk(queryset, *field_names):
+            if field_names == ("?",):
+                return original_order_by(queryset, "pk")
+            return original_order_by(queryset, *field_names)
+
+        with patch.object(
+            QuerySet,
+            "order_by",
+            autospec=True,
+            side_effect=order_unlearned_by_pk,
+        ):
+            response = self.client.post(self.url, {"answer": ""})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], current.phrase)
+        self.assertEqual(
+            self.client.session["user_phrase_strength_id"],
+            current.pk,
+        )
+        self.assertTrue(response.context["form"].has_error("answer", "required"))
+        self.assertNotEqual(first.pk, current.pk)
+
+    def test_valid_post_updates_learning_state_and_awards_xp(self):
+        strength = self.create_phrase_strength("Bonjour")
+        Translation.objects.create(
+            language="English",
+            translation="Hello",
+            phrase=strength.phrase,
+        )
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": "Hello"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(strength.learned)
+        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.strength, 100)
+        self.assertEqual(self.profile.xp, 5)
+        self.assertTrue(self.client.session["response_accuracy"])
+
+    def test_failed_post_marks_phrase_learned_without_awarding_xp(self):
+        strength = self.create_phrase_strength("Bonjour")
+        Translation.objects.create(
+            language="English",
+            translation="Hello",
+            phrase=strength.phrase,
+        )
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": "Goodbye"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(strength.learned)
+        self.assertEqual(strength.correct, 0)
+        self.assertEqual(strength.strength, 0)
+        self.assertEqual(self.profile.xp, 0)
+        self.assertFalse(self.client.session["response_accuracy"])
 
 
 class ModuleTestCase(TestCase):
