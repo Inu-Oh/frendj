@@ -51,6 +51,14 @@ def clear_session_data(request, *previous_question_data) -> None:
         request.session.pop(data_key, None)
 
 
+def end_module(request, module, module_strength):
+    msg = f'<h5 class="pb-3">Congrats!</h5><p><b>{module}'
+    msg += f'</b> module complete</p><p class="fs-4">Grade: {module_strength}%</p>'
+    request.session['module_complete_msg'] = msg
+    return redirect(reverse_lazy('frendj:home'))
+
+
+# TODO - reivise to add current session info via arguments instead
 def end_quiz(request, quiz_name) -> HttpResponseRedirect:
     del request.session['test_count']
     correct_count = request.session['correct_count']
@@ -266,6 +274,7 @@ class Home(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         # Add Quiz completion message to context if present
         quiz_complete_msg = self.request.session.pop('quiz_complete_msg', "")
+        module_complete_msg = self.request.session.pop('module_complete_msg', "")
         # Get phrase counts and progress data. Set dummy 
         phrase_counts = UserPhraseStrength.objects.aggregate(
             unlearned=Count('pk', filter=Q(learned=False, user=self.request.user)),
@@ -279,6 +288,7 @@ class Home(LoginRequiredMixin, TemplateView):
             'learned_phrase_count': phrase_counts['learned'],
             'progress': progress,
             'quiz_complete_msg': quiz_complete_msg,
+            'module_complete_msg': module_complete_msg,
             'testing_view': None,
         })
         return context
@@ -424,13 +434,11 @@ class ModulesView(LoginRequiredMixin, ListView):
         )
         total = phrase_counts["unlearned"] + phrase_counts["learned"]
         progress = round((phrase_counts["learned"] * 100) / total) if total else 0
-        module_complete_msg = self.request.session.pop("module_complete_msg", "")
 
         context.update({
             "profile": profile,
             "learned_phrase_count": phrase_counts["learned"],
             "progress": progress,
-            "module_complete_msg": module_complete_msg,
             "testing_view": None,
             "search": self.search,
         })
@@ -455,19 +463,13 @@ class LearnView(LoginRequiredMixin, View):
     ]
 
     def get(self, request, pk):
-        # Clear session data for previously tested phrase if present
+        # Clear session data for previously tested phrase if present and get context
         clear_session_data(request, *self.prev_card_sess_keys)
         context = self.get_context_data(request, pk)
 
-        # If no unlearned phrase is found, redirect to home page with completion message
-        if context['unlearned_count'] <= 0:
-            msg = (
-                f"<h5 class=\"pb-3\">Congrats!</h5><p><b>"
-                f"{context['module'].name.capitalize()}</b> module complete</p>"
-                f"<p class=\"fs-4\">Grade: {context['module_strength']}%</p>"
-            )
-            request.session['module_complete_msg'] = msg
-            return redirect(reverse_lazy('frendj:home'))
+        # Show page or if no unlearned phrase is found, redirect to home page with completion message
+        if context.get('user_phrase_strength') is None:
+            return end_module(request, context['module'].name, context['module_strength'])
         return render(request, self.template_name, context)
 
     def get_context_data(self, request, pk, *, user_phrase_strength=None, form=None):
@@ -478,18 +480,18 @@ class LearnView(LoginRequiredMixin, View):
         )
         counts = user_strength_data.aggregate(
             unlearned=Count('pk', filter=Q(learned=False)),
-            learned_phrase_count=Count('pk', filter=Q(learned=True)),
+            learned_count=Count('pk', filter=Q(learned=True)),
             total=Count('pk'),
             total_module_strength=Sum('strength', filter=Q(learned=True)),
         )
-        total = counts['total_module_strength'] or 0
-        avg_strength = (
-            round(total / counts['learned_phrase_count'])
-            if counts['learned_phrase_count']
+        total_module_strength = counts['total_module_strength'] or 0
+        avg_module_strength = (
+            round(total_module_strength / counts['learned_count'])
+            if counts['learned_count']
             else 0
         )
         module_progress = (
-            round(counts['learned_phrase_count'] / counts['total'] * 100)
+            round(counts['learned_count'] / counts['total'] * 100)
             if counts['total']
             else 0
         )
@@ -498,37 +500,41 @@ class LearnView(LoginRequiredMixin, View):
             'form': form or self.form_class(),
             'module': module,
             'phrase_count': counts['total'],
-            'learned_count': counts['learned_phrase_count'],
+            'learned_count': counts['learned_count'],
             'unlearned_count': counts['unlearned'],
             'module_progress': module_progress,
-            'module_strength': avg_strength,
+            'module_strength': avg_module_strength,
         }
 
         # Select random unlearned phrase for testing. Save to session for access in POST
         if user_phrase_strength is None and counts['unlearned'] > 0:
-            user_phrase_strength = (
-                user_strength_data.filter(learned=False).order_by('?').first()
-            )
-            request.session.update({
-                'user_phrase_strength_id': user_phrase_strength.id,
-                'module_strength': avg_strength,
-            }) 
+            testable = user_strength_data.filter(
+                learned=False,
+                phrase__phrase_translations__isnull=False,
+            ).distinct()
+            user_phrase_strength = testable.order_by('?').first()
 
         if user_phrase_strength is not None:
+            request.session.update({
+                'user_phrase_strength_id': user_phrase_strength.id,
+                'module_strength': avg_module_strength,
+            })
             context.update({
                 'user_phrase_strength': user_phrase_strength,
                 'phrase': user_phrase_strength.phrase,
             })
+
         return context
-    
+
     def post(self, request, pk):
-        phrase_id = request.session.get('user_phrase_strength_id')
-        if phrase_id is None:
+        ups_id = request.session.get('user_phrase_strength_id')
+        if ups_id is None:
             return redirect(reverse_lazy('frendj:learn', kwargs={'pk': pk}))
 
+        # Get an unlearned phrase for testing and its translations
         user_phrase_strength = get_object_or_404(
             UserPhraseStrength,
-            pk=phrase_id,
+            pk=ups_id,
             user=request.user,
             phrase__module_id=pk,
             learned=False,
@@ -547,6 +553,7 @@ class LearnView(LoginRequiredMixin, View):
         best_score, feedback_html, matched_translation = match_answer(form, translations)
         passed = best_score >= PASS_SCORE
 
+        # If evaluation passes 90%, add points to user profile and raise user phrase strength
         with transaction.atomic():
             if passed:
                 user_phrase_strength.correct += 1
@@ -556,12 +563,13 @@ class LearnView(LoginRequiredMixin, View):
             user_phrase_strength.views = INITIATE_COUNT
             user_phrase_strength.save()
 
+        # Store session data for feedback view
         request.session.update({
             'phrase_id': user_phrase_strength.phrase.id,
             'response_accuracy': passed,
             'testing_view': 'frendj:learn',
             'feedback_html': feedback_html,
-            'xp_reward': PLUS_5_XP,
+            'xp_reward': PLUS_5_XP if passed else None,
             'matched_translation': matched_translation,
         })
         return redirect(reverse_lazy('frendj:feedback'))
@@ -575,140 +583,132 @@ class BlockLearnView(LoginRequiredMixin, View):
 
     form_class = TestForm
     template_name = 'frendj/blocklearn.html'
-
-    def _end_block_quiz(self, request, module, avg_strength):
-        msg = f'<h5 class="pb-3">Congrats!</h5><p><b>{module.name.capitalize()}'
-        msg += f'</b> module complete</p><p class="fs-4">Grade: {avg_strength}%</p>'
-        request.session['module_complete_msg'] = msg
-        return redirect(reverse_lazy('frendj:modules'))
+    prev_card_sess_keys = [
+        'user_phrase_strength_id',
+        'phrase_id',
+        'response_accuracy',
+        'feedback_html',
+        'xp_reward',
+        'matched_translation'
+    ]
 
     def get(self, request, pk):
-        if ('testing_view' not in request.session or 
-            request.session['testing_view'] != 'frendj:blocks'):
-            request.session['testing_view'] = 'frendj:blocks'
-        # Clear session data for previously tested phrase if present
-        prev_card_sess_keys = ['user_phrase_strength_id', 'phrase_id', 
-            'response_accuracy', 'feedback_html', 'xp_reward', 'matched_translation']
-        clear_session_data(request,*prev_card_sess_keys)
+        # Clear session data for previously tested phrase if present and get context
+        clear_session_data(request, *self.prev_card_sess_keys)
+        context = self.get_context_data(request, pk)
 
-        # Get data for current phrase to test and context
-        profile = Profile.objects.get(user=request.user)
-        form = TestForm()
-        module = Module.objects.get(id=pk)
-        user_phrase_data = UserPhraseStrength.objects.filter(
-            user=request.user, phrase__module_id=pk
+        # Show page or if no unlearned phrase is found, redirect to home page with completion message
+        if context.get('user_phrase_strength') is None:
+            return end_module(request, context['module'].name, context['module_strength'])
+        return render(request, self.template_name, context)
+
+    def get_context_data(self, request, pk, *, user_phrase_strength=None, form=None):
+        module = get_object_or_404(Module, pk=pk)
+        user_strength_data = UserPhraseStrength.objects.filter(
+            user=request.user,
+            phrase__module_id=pk,
         )
-        counts = user_phrase_data.aggregate(
+        counts = user_strength_data.aggregate(
             unlearned=Count('pk', filter=Q(learned=False)),
-            learned=Count('pk', filter=Q(learned=True)),
+            learned_count=Count('pk', filter=Q(learned=True)),
             total=Count('pk'),
-            total_module_strength=Sum('strength'),
+            total_module_strength=Sum('strength', filter=Q(learned=True)),
         )
-        if counts['learned'] > 0 and counts['total_module_strength'] is not None:
-            avg_strength = round(counts['total_module_strength'] / counts['learned'])
-        else:
-            avg_strength = 0
+        total_module_strength = counts['total_module_strength'] or 0
+        avg_module_strength = (
+            round(total_module_strength / counts['learned_count'])
+            if counts['learned_count']
+            else 0
+        )
+        module_progress = (
+            round(counts['learned_count'] / counts['total'] * 100)
+            if counts['total']
+            else 0
+        )
+        context = {
+            'profile': get_profile(request),
+            'form': form or self.form_class(),
+            'module': module,
+            'phrase_count': counts['total'],
+            'learned_count': counts['learned_count'],
+            'unlearned_count': counts['unlearned'],
+            'module_progress': module_progress,
+            'module_strength': avg_module_strength,
+        }
 
         # Select random unlearned phrase for testing. Save to session for access in POST
-        if counts['unlearned'] > 0:
-            user_phrase_strength = (
-                user_phrase_data
-                .filter(
-                    learned=False,
-                    phrase__phrase_translations__isnull=False,
-                )
-                .distinct()
-                .order_by('?')
-                .first()
-            )
-            if user_phrase_strength is None:
-                return self._end_block_quiz(request, module, avg_strength)
+        if user_phrase_strength is None and counts['unlearned'] > 0:
+            testable = user_strength_data.filter(
+                learned=False,
+                phrase__phrase_translations__isnull=False,
+            ).distinct()
+            user_phrase_strength = testable.order_by('?').first()
 
+        if user_phrase_strength is not None:
+            request.session.update({
+                'user_phrase_strength_id': user_phrase_strength.id,
+                'module_strength': avg_module_strength,
+            })
+            # Get translation words and distractors to shuffle in word bank.
             translation = user_phrase_strength.phrase.phrase_translations.first()
             translation_words = re.findall(r"\b[\w']+\b", translation.translation)
-            # Add distractor words and shuffle together
             distractors = get_distractors(translation.language)
             word_bank = translation_words + distractors
             shuffle(word_bank)
-
-            request.session.update({
-                'user_phrase_strength_id': user_phrase_strength.id,
-                'module_strength': avg_strength,
-            }) 
-            module_progress = round(
-                (counts['learned'] / counts['total']) * 100 
-            ) if counts['total'] > 0 else 0
-
-            context = {
-                'profile': profile,
-                'form': form,
-                'module': module,
-                'phrase': user_phrase_strength.phrase,
-                'word_bank': word_bank,
-                'phrase_count':counts['total'],
-                'learned_count': counts['learned'],
-                'unlearned_count': counts['unlearned'],
+            context.update({
                 'user_phrase_strength': user_phrase_strength,
-                'module_progress': module_progress,
-                'module_strength': avg_strength,
-            }
-            return render(request, self.template_name, context)
-        else: # If no unlearned phrase is found, redirect to home page with completion message
-            return self._end_block_quiz(request, module, avg_strength)
+                'word_bank': word_bank,
+                'phrase': user_phrase_strength.phrase,
+            })
+
+        return context
 
     def post(self, request, pk):
-        profile = Profile.objects.get(user=request.user)
-        form = TestForm(request.POST)
+        ups_id = request.session.get('user_phrase_strength_id')
+        if ups_id is None:
+            return redirect(reverse_lazy('frendj:blocks', kwargs={'pk': pk}))
         
         # Get an unlearned phrase for testing and its translations
-        user_phrase_strength = UserPhraseStrength.objects.get(
-                    id=request.session.get('user_phrase_strength_id')
-                )
-        phrase = user_phrase_strength.phrase
-        translations = phrase.phrase_translations.all()
- 
+        user_phrase_strength = get_object_or_404(
+            UserPhraseStrength,
+            pk=ups_id,
+            user=request.user,
+            phrase__module_id=pk,
+            learned=False,
+        )
+        form = self.form_class(request.POST)
         if not form.is_valid():
-            context = {
-                'profile': profile,
-                'form': form,
-                'user_phrase_strength': user_phrase_strength,
-                'phrase': phrase,
-            }
+            context = self.get_context_data(
+                request,
+                pk,
+                user_phrase_strength=user_phrase_strength,
+                form=form,
+            )
             return render(request, self.template_name, context)
 
+        translations = user_phrase_strength.phrase.phrase_translations.all()
         best_score, feedback_html, matched_translation = match_answer(form, translations)
+        passed = best_score >= PASS_SCORE
 
         # If evaluation passes 90%, add points to user profile and raise user phrase strength
-        user_phrase_strength.learned = True
-        user_phrase_strength.views = INITIATE_COUNT
-        if best_score >= 90:
-            user_phrase_strength.correct += 1
-            user_phrase_strength.strength = round(best_score)
-            profile.xp += PLUS_2_XP
-            profile.save()
-            response_accuracy = True
-        else:
-            response_accuracy = False
-        user_phrase_strength.save()
-
-        # TODO - delete after testing.
-        print(
-            user_phrase_strength.phrase.phrase,
-            "Score", best_score,
-            "Strength", user_phrase_strength.strength
-        )
+        with transaction.atomic():
+            if passed:
+                user_phrase_strength.correct += 1
+                user_phrase_strength.strength = round(best_score)
+                Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_2_XP)
+            user_phrase_strength.learned = True
+            user_phrase_strength.views = INITIATE_COUNT
+            user_phrase_strength.save()
         
         # Store data in session for feedback view
         request.session.update({
             'phrase_id': user_phrase_strength.phrase.id,
-            'response_accuracy': response_accuracy,
+            'response_accuracy': passed,
             'testing_view': 'frendj:blocks',
             'feedback_html': feedback_html,
-            'xp_reward': PLUS_2_XP,
+            'xp_reward': PLUS_2_XP if passed else None,
             'matched_translation': matched_translation,
         })
-
-        # Redirect to feedback if post succeeds
         return redirect(reverse_lazy('frendj:feedback'))
 
 

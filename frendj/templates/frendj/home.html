@@ -73,15 +73,22 @@
     </div>
 </div>
 
-{% if quiz_complete_msg %}
+{% if quiz_complete_msg or module_complete_msg %}
 <div class="modal fade" id="quiz-complete-modal" tabindex="-1" 
     aria-labelledby="quiz-complete-label" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-body p-4 m-4">
                 <div class="modal-section mb-4 p-4 rounded-3 row">
-                    <h1 class="modal-title" id="quiz-complete-label">Quiz Complete</h1>
-                    <p class="pt-4">{{ quiz_complete_msg|safe }}</p>  
+                    <h1 class="modal-title" id="quiz-complete-label">
+                        {% if module_complete_msg %}Module Complete{% else %}Quiz Complete{% endif %}
+                    </h1>
+                    {% if module_complete_msg %}
+                        <div class="pt-4">{{ module_complete_msg|safe }}</div>
+                    {% endif %}
+                    {% if quiz_complete_msg %}
+                        <p class="pt-4">{{ quiz_complete_msg|safe }}</p>
+                    {% endif %}
                 </div>  
             </div>
 

@@ -68,6 +68,21 @@ class HomeViewTests(TestCase):
 
         self.assertNotContains(response, "Practice quiz done!")
 
+    def test_get_displays_and_consumes_module_completion_message_once(self):
+        session = self.client.session
+        session["module_complete_msg"] = "<p>Module learning done!</p>"
+        session.save()
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertContains(response, "Module Complete")
+        self.assertContains(response, "Module learning done!")
+        self.assertNotIn("module_complete_msg", self.client.session)
+
+        response = self.client.get(reverse("frendj:home"))
+
+        self.assertNotContains(response, "Module learning done!")
+
     def test_context_calculates_only_current_users_progress(self):
         module = Module.objects.create(name="Home Test")
         learned_phrase = Phrase.objects.create(
@@ -141,6 +156,11 @@ class LearnViewTests(TestCase):
             strength=88,
         )
         unlearned = self.create_phrase_strength("Salut")
+        Translation.objects.create(
+            language="English",
+            translation="Hi",
+            phrase=unlearned.phrase,
+        )
 
         response = self.client.get(self.url)
 
@@ -161,15 +181,33 @@ class LearnViewTests(TestCase):
     def test_get_redirects_when_module_has_no_unlearned_phrases(self):
         self.create_phrase_strength("Bonjour", learned=True, strength=86)
 
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, follow=True)
 
         self.assertRedirects(
             response,
-            reverse("frendj:modules"),
-            fetch_redirect_response=False,
+            reverse("frendj:home"),
         )
-        self.assertIn("Learn module", self.client.session["module_complete_msg"])
-        self.assertIn("Grade: 86%", self.client.session["module_complete_msg"])
+        self.assertContains(response, "Learn Module")
+        self.assertContains(response, "module complete")
+        self.assertContains(response, "Grade: 86%")
+        self.assertNotIn("module_complete_msg", self.client.session)
+
+    def test_get_finishes_when_only_untranslated_phrases_remain(self):
+        learned = self.create_phrase_strength(
+            "Bonjour",
+            learned=True,
+            strength=86,
+        )
+        self.create_phrase_strength("Sans traduction")
+
+        response = self.client.get(self.url, follow=True)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+        )
+        self.assertContains(response, "Grade: 86%")
+        self.assertEqual(learned.strength, 86)
 
     def test_invalid_post_keeps_the_current_phrase(self):
         first = self.create_phrase_strength("Bonjour")
@@ -506,7 +544,7 @@ class BlockLearnViewTests(TestCase):
             email="block-learner@example.com",
             password="password",
         )
-        Profile.objects.create(user=self.user, name="Block Learner")
+        self.profile = Profile.objects.create(user=self.user, name="Block Learner")
         self.module = Module.objects.create(name="Block Module")
         self.client.force_login(self.user)
 
@@ -519,18 +557,20 @@ class BlockLearnViewTests(TestCase):
         UserPhraseStrength.objects.create(user=self.user, phrase=phrase)
 
         response = self.client.get(
-            reverse("frendj:blocks", kwargs={"pk": self.module.id})
+            reverse("frendj:blocks", kwargs={"pk": self.module.id}),
+            follow=True,
         )
 
         self.assertRedirects(
             response,
-            reverse("frendj:modules"),
-            fetch_redirect_response=False,
+            reverse("frendj:home"),
         )
         session = self.client.session
-        self.assertIn("Block module", session["module_complete_msg"])
-        self.assertIn("Grade: 0%", session["module_complete_msg"])
+        self.assertContains(response, "Block Module")
+        self.assertContains(response, "module complete")
+        self.assertContains(response, "Grade: 0%")
         self.assertNotIn("quiz_complete_msg", session)
+        self.assertNotIn("module_complete_msg", session)
         self.assertNotIn("user_phrase_strength_id", session)
 
     def test_get_ends_block_quiz_when_module_has_no_unlearned_phrases(self):
@@ -547,15 +587,15 @@ class BlockLearnViewTests(TestCase):
         )
 
         response = self.client.get(
-            reverse("frendj:blocks", kwargs={"pk": self.module.id})
+            reverse("frendj:blocks", kwargs={"pk": self.module.id}),
+            follow=True,
         )
 
         self.assertRedirects(
             response,
-            reverse("frendj:modules"),
-            fetch_redirect_response=False,
+            reverse("frendj:home"),
         )
-        self.assertIn("Grade: 88%", self.client.session["module_complete_msg"])
+        self.assertContains(response, "Grade: 88%")
 
     def test_get_skips_untranslated_phrase_when_translated_one_is_available(self):
         untranslated_phrase = Phrase.objects.create(
@@ -593,6 +633,84 @@ class BlockLearnViewTests(TestCase):
             translated_strength,
         )
         self.assertCountEqual(response.context["word_bank"], ["Hello", "world"])
+
+    def test_invalid_post_keeps_the_current_phrase_and_word_bank(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="Bonjour",
+            module=self.module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="Hello world",
+            phrase=phrase,
+        )
+        strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+        )
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        with patch("frendj.views.get_distractors", return_value=[]):
+            response = self.client.post(
+                reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
+                {"answer": ""},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], phrase)
+        self.assertCountEqual(response.context["word_bank"], ["Hello", "world"])
+        self.assertTrue(response.context["form"].has_error("answer", "required"))
+        self.assertEqual(
+            self.client.session["user_phrase_strength_id"],
+            strength.pk,
+        )
+
+    def test_post_redirects_to_blocks_when_session_has_no_current_phrase(self):
+        url = reverse("frendj:blocks", kwargs={"pk": self.module.pk})
+
+        response = self.client.post(url, {"answer": "Hello"})
+
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+
+    def test_valid_post_marks_phrase_learned_and_awards_xp(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="Bonjour",
+            module=self.module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="Hello world",
+            phrase=phrase,
+        )
+        strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+        )
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(
+            reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
+            {"answer": "Hello world"},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(strength.learned)
+        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.strength, 100)
+        self.assertEqual(self.profile.xp, 2)
+        self.assertTrue(self.client.session["response_accuracy"])
 
 
 class UserPhraseStrengthTestCase(TestCase):
