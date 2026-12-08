@@ -144,7 +144,6 @@ class CreateTranslationView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         form.instance.language = self.get_translation_language(phrase)
         return super().form_valid(form)
     
-
     def get_success_url(self):
         return reverse('staff:add_translation', kwargs={'pk': self.kwargs['pk']})
 
