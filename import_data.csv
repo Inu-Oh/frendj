@@ -27,7 +27,7 @@ phrase_id,module_name,phrase,phrase_lang,translations
 8563,Vocab Two,magicien,French,"[""magician""]"
 8564,Vocab One,magician,English,"[""magicien"", ""magicienne""]"
 8565,Vocab Two,végétarien,French,"[""vegetarian""]"
-8566,Vocab One,vegetarian,English,"[""végétarien""]"
+8566,Vocab One,vegetarian,English,"[""végétarien"", ""végétarienne""]"
 8567,Vocab Two,chirurgien,French,"[""surgeon""]"
 8568,Vocab One,surgeon,English,"[""chirurgien""]"
 8569,Vocab Two,examen,French,"[""exam"", ""examination""]"
