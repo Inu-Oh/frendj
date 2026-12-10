@@ -21,7 +21,7 @@ urlpatterns = [
     # Practice weakest phrases
     path('practice',views.PracticeView.as_view(), name='practice'),
 
-    # Review phrases not seen for longes time
+    # Review phrases not seen for the longest time
     path('review', views.ReviewView.as_view(), name='review'),
 
     # Practice correct accent translations

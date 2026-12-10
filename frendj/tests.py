@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from accounts.models import Profile
 from .models import Module, Phrase, Translation, Distractor, UserPhraseStrength
-from .views import feedback, get_distractors, PLUS_5_XP, QUIZ_LENGTH
+from .views import feedback, get_distractors, PLUS_5_XP, PLUS_9_XP, QUIZ_LENGTH
 
 
 User = get_user_model()
@@ -552,6 +552,167 @@ class ReviewViewTests(TestCase):
         self.assertTrue(self.client.session["response_accuracy"])
         self.assertEqual(self.client.session["test_count"], 2)
         self.assertEqual(self.client.session["correct_count"], 1)
+
+
+class AccentViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="accent-user",
+            email="accent-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(user=self.user, name="Accent User")
+        self.module = Module.objects.create(name="Accent Module")
+        self.client.force_login(self.user)
+        self.url = reverse("frendj:accent")
+
+    def create_strength(self, phrase_text, translation_text, *, learned=True):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase=phrase_text,
+            module=self.module,
+        )
+        strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+            learned=learned,
+        )
+        Translation.objects.create(
+            language="English",
+            translation=translation_text,
+            phrase=phrase,
+        )
+        return strength
+
+    def test_get_initializes_quiz_and_selects_stores_one_card(self):
+        strength = self.create_strength("Bonjour", "Hello!")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], strength.phrase)
+        self.assertEqual(response.context["profile"], self.profile)
+        self.assertEqual(response.context["testing_view"], "frendj:accent")
+        self.assertEqual(response.context["test_count"], f"Card 1 of {QUIZ_LENGTH}")
+        self.assertEqual(self.client.session["test_count"], 1)
+        self.assertEqual(self.client.session["correct_count"], 0)
+        self.assertEqual(
+            self.client.session["user_phrase_strength_id"],
+            strength.pk,
+        )
+
+    def test_get_redirects_home_when_no_suitable_phrase_exists(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="Sans traduction",
+            module=self.module,
+        )
+        UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+            learned=True,
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
+
+    def test_invalid_post_keeps_selected_phrase(self):
+        strength = self.create_strength("Bonjour", "Hello!")
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": ""})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], strength.phrase)
+        self.assertTrue(response.context["form"].has_error("answer", "required"))
+        self.assertEqual(
+            self.client.session["user_phrase_strength_id"],
+            strength.pk,
+        )
+
+    def test_exact_accent_and_punctuation_passes_and_awards_points(self):
+        strength = self.create_strength("Merci", "C'est génial!")
+
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": "C'est génial!"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.strength, 100)
+        self.assertEqual(self.profile.xp, PLUS_9_XP)
+        self.assertTrue(self.client.session["response_accuracy"])
+        self.assertEqual(self.client.session["xp_reward"], PLUS_9_XP)
+        self.assertEqual(self.client.session["raw_answer"], "C'est génial!")
+
+    def test_missing_punctuation_fails_without_awarding_xp(self):
+        strength = self.create_strength("Bonjour", "Hello!")
+
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": "Hello"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.correct, 0)
+        self.assertEqual(strength.strength, 0)
+        self.assertEqual(self.profile.xp, 0)
+        self.assertFalse(self.client.session["response_accuracy"])
+        self.assertIsNone(self.client.session["xp_reward"])
+
+    def test_missing_accent_fails(self):
+        strength = self.create_strength("Félicitations", "Café!")
+
+        session = self.client.session
+        session["user_phrase_strength_id"] = strength.pk
+        session.save()
+
+        response = self.client.post(self.url, {"answer": "Cafe!"})
+
+        strength.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(self.client.session["response_accuracy"])
+
+    def test_get_completes_quiz_after_quiz_length(self):
+        self.create_strength("Bonjour", "Hello")
+        session = self.client.session
+        session["test_count"] = QUIZ_LENGTH + 1
+        session["correct_count"] = 8
+        session.save()
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
+        self.assertIn("8 out of 12", self.client.session["quiz_complete_msg"])
+        self.assertNotIn("test_count", self.client.session)
 
 
 class ModuleTestCase(TestCase):
