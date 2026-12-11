@@ -224,7 +224,12 @@ def get_profile(request):
 def match_answer(form, translations):
     # Set up all data needed to evaluate the user answer
     raw_answer = form.cleaned_data['answer'].strip()
-    best_translation = None
+    translations = list(translations)
+    best_translation = (
+        translations[0].translation
+        if translations
+        else ""
+    )
     best_score = UNASSESSED_SCORE
 
     # Evaluate the user's answer against all translations and generate feedback
@@ -233,9 +238,6 @@ def match_answer(form, translations):
         if current_score > best_score:
             best_score = current_score
             best_translation = translation.translation
-        
-    if best_translation is None:
-        best_translation = translations[0]
     
     feedback_html = feedback(raw_answer, best_translation)
 
@@ -1088,63 +1090,111 @@ class AccentView(LoginRequiredMixin, TemplateView):
         return redirect(reverse_lazy('frendj:feedback'))
 
 
-class FeedbackView(LoginRequiredMixin, View):
+class FeedbackView(LoginRequiredMixin, TemplateView):
     """Displays feedback on user translation accuracy and points earned."""
-
+    
     template_name = 'frendj/feedback.html'
+    module_views = {'frendj:learn', 'frendj:blocks'}
+    quiz_views = {'frendj:practice', 'frendj:review', 'frendj:accent'}
+    supported_views = module_views | quiz_views
 
-    def get(self, request):
+    def get(self, request, *args, **kwargs):
         testing_view = request.session.get('testing_view')
-        profile = Profile.objects.get(user=request.user)
-        phrase = Phrase.objects.get(id=request.session['phrase_id'])
-        raw_answer = request.session.get('raw_answer')
-        response_accuracy = request.session.get('response_accuracy')
-        feedback_html = request.session.get('feedback_html')
-        xp_reward = request.session.get('xp_reward')
+        phrase_id = request.session.get('phrase_id')
+
+        if (
+            testing_view not in self.supported_views
+            or phrase_id is None
+            or (
+                testing_view in self.quiz_views
+                and 'test_count' not in request.session
+            )
+        ):
+            return redirect(reverse_lazy('frendj:home'))
+
+        return super().get(request, *args, **kwargs)
+
+    def _add_module_quiz_context(self, request, module_id):
+        stats = (
+            Phrase.objects
+                .filter(module_id=module_id)
+                .aggregate(
+                    module_phrase_count=Count('pk', distinct=True),
+                    learned_count=Count(
+                        'userphrasestrength__pk',
+                        filter=Q(
+                            userphrasestrength__user=request.user,
+                            userphrasestrength__learned=True,
+                        ),
+                        distinct=True
+                    ),
+            )
+        )
+        
+        phrases = stats['module_phrase_count']
+        learned_count = stats['learned_count']
+
+        return {
+            'phrases': phrases,
+            'learned_count': learned_count,
+            'unlearned_count': phrases - learned_count,
+            'progress': round( (learned_count / phrases) * 100 ) if phrases > 0 else 0,
+            'test_count': None,
+        }
+
+    def _add_count_quiz_context(self, request):
+        test_count = request.session.get('test_count', RESET_TEST_COUNT)
+        try:
+            test_count = int(test_count)
+        except (TypeError, ValueError):
+            test_count = RESET_TEST_COUNT
+
+        completed_cards = min(max(0, test_count - 1), QUIZ_LENGTH)
+        progress = round((completed_cards / QUIZ_LENGTH) * 100)
+        return {
+            'phrases': None,
+            'learned_count': None,
+            'unlearned_count': None,
+            'progress': progress,
+            'test_count': f"Card {completed_cards} of {QUIZ_LENGTH}",
+        }
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+
+        testing_view = self.request.session.get('testing_view')
+        phrase = get_object_or_404(
+            Phrase,
+            pk=self.request.session.get('phrase_id'),
+        )
+        translations = list(phrase.phrase_translations.all())
+        matched_translation = self.request.session.get('matched_translation')
+        if not matched_translation and translations:
+            matched_translation = translations[0].translation
 
         # Module progress for LearnView only; quiz progress for all the others
-        if testing_view in ["frendj:learn", "frendj:blocks"]:
-            stats = (
-                Phrase.objects
-                    .filter(module_id=phrase.module_id)
-                    .aggregate(
-                        module_phrase_count=Count('pk', distinct=True),
-                        learned_count=Count(
-                            'userphrasestrength__pk',
-                            filter=Q(
-                                userphrasestrength__user=request.user,
-                                userphrasestrength__learned=True,
-                            ),
-                            distinct=True
-                        ),
-                )
-            )
-            phrases = stats['module_phrase_count']
-            learned_count = stats['learned_count']
-            unlearned_count = phrases - learned_count
-            progress = round( (learned_count / phrases) * 100 ) if phrases > 0 else 0
-            module_strength = request.session['module_strength']
+        if testing_view in self.module_views:
+            data = self._add_module_quiz_context(self.request, phrase.module_id)
         else:
-            learned_count, unlearned_count = None, None
-            progress = round( ( (request.session['test_count'] - 1) / QUIZ_LENGTH ) * 100 )
-            phrases = module_strength = None
+            data = self._add_count_quiz_context(self.request)
 
-        context = {
+        context.update({
             'testing_view': testing_view,
-            'profile': profile,
+            'profile': get_profile(self.request),
             'phrase': phrase,
             'module': phrase.module,
-            'raw_answer': raw_answer, # Used as backup in case of error with HTML
-            'response_accuracy': response_accuracy,
-            'feedback_html': feedback_html,
-            'xp_reward': xp_reward,
-            'translations': phrase.phrase_translations.all(),
-            'matched_translation': request.session['matched_translation'],
-            'test_count': f"Card {request.session['test_count'] - 1} of {QUIZ_LENGTH}",
-            'learned_count': learned_count,
-            'unlearned_count': unlearned_count,
-            'progress': progress,
-            'phrase_count': phrases,
-            'module_strength': module_strength,
-        }
-        return render(request, self.template_name, context)
+            'raw_answer': self.request.session.get('raw_answer'),
+            'response_accuracy': self.request.session.get('response_accuracy'),
+            'feedback_html': self.request.session.get('feedback_html'),
+            'xp_reward': self.request.session.get('xp_reward'),
+            'translations': translations,
+            'matched_translation': matched_translation,
+            'test_count': data['test_count'],
+            'learned_count': data['learned_count'],
+            'unlearned_count': data['unlearned_count'],
+            'progress': data['progress'],
+            'phrase_count': data['phrases'],
+            'module_strength': self.request.session.get('module_strength', None),
+        })
+
+        return context

@@ -1417,6 +1417,127 @@ class LoginStrengthDecaySignalTests(TestCase):
         self.assertEqual(other_user_phrase.strength, 80)
 
 
+class FeedbackViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="feedback-user",
+            email="feedback-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(user=self.user, name="Feedback User")
+        self.module = Module.objects.create(name="Feedback Module")
+        self.phrase = Phrase.objects.create(
+            language="French",
+            phrase="Bonjour",
+            module=self.module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="Hello",
+            phrase=self.phrase,
+        )
+        self.client.force_login(self.user)
+        self.url = reverse("frendj:feedback")
+
+    def set_feedback_session(self, **overrides):
+        session = self.client.session
+        data = {
+            "testing_view": "frendj:practice",
+            "phrase_id": self.phrase.pk,
+            "matched_translation": "Hello",
+            "response_accuracy": True,
+            "feedback_html": "<span>Correct</span>",
+            "xp_reward": PLUS_5_XP,
+            "test_count": 5,
+        }
+        data.update(overrides)
+        session.update(data)
+        session.save()
+
+    def test_requires_login(self):
+        self.client.logout()
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            f'{reverse("accounts:login")}?next={self.url}',
+        )
+
+    def test_missing_feedback_session_redirects_home(self):
+        response = self.client.get(self.url)
+
+        self.assertRedirects(response, reverse("frendj:home"))
+
+    def test_invalid_testing_view_redirects_home(self):
+        self.set_feedback_session(testing_view="not-a-view")
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(response, reverse("frendj:home"))
+
+    def test_quiz_context_and_return_link(self):
+        self.set_feedback_session()
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["profile"], self.profile)
+        self.assertEqual(response.context["phrase"], self.phrase)
+        self.assertEqual(response.context["matched_translation"], "Hello")
+        self.assertEqual(response.context["test_count"], "Card 4 of 12")
+        self.assertEqual(response.context["progress"], 33)
+        self.assertContains(response, reverse("frendj:practice"))
+
+    def test_module_context_uses_current_user_progress(self):
+        UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=self.phrase,
+            learned=True,
+            strength=80,
+        )
+        other_module_phrase = Phrase.objects.create(
+            language="French",
+            phrase="Au revoir",
+            module=self.module,
+        )
+        UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=other_module_phrase,
+            learned=False,
+        )
+        self.set_feedback_session(testing_view="frendj:learn")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase_count"], 2)
+        self.assertEqual(response.context["learned_count"], 1)
+        self.assertEqual(response.context["unlearned_count"], 1)
+        self.assertEqual(response.context["progress"], 50)
+        self.assertContains(
+            response,
+            reverse("frendj:learn", kwargs={"pk": self.module.pk}),
+        )
+
+    def test_missing_matched_translation_falls_back_to_first_translation(self):
+        self.set_feedback_session(matched_translation=None)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["matched_translation"], "Hello")
+
+    def test_invalid_test_count_falls_back_to_initial_card_progress(self):
+        self.set_feedback_session(test_count="invalid")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["test_count"], "Card 0 of 12")
+        self.assertEqual(response.context["progress"], 0)
+
+
 class FeedbackTestCase(TestCase):
 
     def test_highlights_extra_answer_character(self):
