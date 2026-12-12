@@ -123,6 +123,10 @@ class StaffViewTests(TestCase):
             set(strengths.values_list("user_id", flat=True)),
             {self.staff_user.pk, learner.pk},
         )
+        for strength in strengths:
+            self.assertEqual(strength.views, 0)
+            self.assertEqual(strength.scores, [])
+            self.assertEqual(strength.strength, 0)
 
     def test_create_translation_sets_the_opposite_language(self):
         phrase = Phrase.objects.create(

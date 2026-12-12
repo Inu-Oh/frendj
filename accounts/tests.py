@@ -86,9 +86,10 @@ class RegisterViewTests(TestCase):
         user = User.objects.get(username="new-user")
         self.assertTrue(user.check_password("StrongPass!93821"))
         self.assertEqual(Profile.objects.get(user=user).name, "New User")
-        self.assertTrue(
-            UserPhraseStrength.objects.filter(user=user, phrase=phrase).exists()
-        )
+        strength = UserPhraseStrength.objects.get(user=user, phrase=phrase)
+        self.assertEqual(strength.views, 0)
+        self.assertEqual(strength.scores, [])
+        self.assertEqual(strength.strength, 0)
 
     def test_duplicate_registration_does_not_create_another_user_or_progress(self):
         user = User.objects.create_user(

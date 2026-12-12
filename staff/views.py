@@ -20,7 +20,15 @@ from django.views.generic import UpdateView, CreateView, ListView, View, Templat
 from frendj.models import Module, Phrase, Translation, Distractor, UserPhraseStrength
 from accounts.models import Profile
 
-from .forms import DistractorForm, ModuleForm, CreatePhraseForm, CreateTranslationForm, UpdatePhraseForm, UpdateTranslationForm, CsvForm
+from .forms import (
+    DistractorForm,
+    ModuleForm,
+    CreatePhraseForm,
+    CreateTranslationForm,
+    UpdatePhraseForm,
+    UpdateTranslationForm,
+    CsvForm
+)
 
 PHRASE_CSV_PATH = 'import_data.csv'
 DISTRACTOR_CSV_PATH = 'import_distractors.csv'
@@ -103,7 +111,7 @@ class CreatePhraseView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequire
                     learned=False,
                     strength=0,
                     views=0,
-                    correct=0
+                    scores=[]
                 ) for user in User.objects.all()
             ])
         return response
@@ -874,7 +882,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                                 learned=False,
                                 strength=0,
                                 views=0,
-                                correct=0,
+                                scores=[],
                             )
                             added_strength_objs += 1
 

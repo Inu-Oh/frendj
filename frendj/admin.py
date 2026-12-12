@@ -24,5 +24,5 @@ class TranslationAdmin(admin.ModelAdmin):
 
 @admin.register(UserPhraseStrength) # Dev only. Disable before production
 class UserPhraseStrengthAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'user', 'learned', 'phrase', 'strength')
+    list_display = ('__str__', 'user', 'learned', 'phrase', 'strength', 'views', 'scores')
     list_filter = ('user', 'learned', 'phrase')

@@ -41,6 +41,6 @@ class RegisterView(CreateView):
                     learned=False,
                     strength=0,
                     views=0,
-                    correct=0,
+                    scores=[],
                 )
         return redirect(reverse_lazy('frendj:home'))

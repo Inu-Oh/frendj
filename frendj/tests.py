@@ -1,20 +1,40 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.db import IntegrityError
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection
 from django.db.utils import DataError
 from django.db.models import QuerySet
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Profile
 from .models import Module, Phrase, Translation, Distractor, UserPhraseStrength
-from .views import feedback, get_distractors, PLUS_5_XP, PLUS_9_XP, QUIZ_LENGTH
+from .views import (
+    eval_answer,
+    feedback,
+    get_distractors,
+    PLUS_5_XP,
+    PLUS_9_XP,
+    QUIZ_LENGTH,
+)
 
 
 User = get_user_model()
+
+
+def assert_single_tracker_fetch(test_case, queries):
+    table_name = UserPhraseStrength._meta.db_table
+    reads = [
+        query["sql"]
+        for query in queries
+        if query["sql"].lstrip().upper().startswith("SELECT")
+        and table_name in query["sql"]
+    ]
+    test_case.assertEqual(len(reads), 1, reads)
 
 
 class HomeViewTests(TestCase):
@@ -251,7 +271,9 @@ class LearnViewTests(TestCase):
         session["user_phrase_strength_id"] = strength.pk
         session.save()
 
-        response = self.client.post(self.url, {"answer": "Hello"})
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(self.url, {"answer": "Hello"})
+        assert_single_tracker_fetch(self, queries)
 
         self.assertRedirects(
             response,
@@ -261,7 +283,8 @@ class LearnViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertTrue(strength.learned)
-        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.scores, [eval_answer("Hello", "Hello")])
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, 5)
         self.assertTrue(self.client.session["response_accuracy"])
@@ -287,8 +310,10 @@ class LearnViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertTrue(strength.learned)
-        self.assertEqual(strength.correct, 0)
-        self.assertEqual(strength.strength, 0)
+        expected_score = eval_answer("Goodbye", "Hello")
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.scores, [expected_score])
+        self.assertEqual(strength.strength, round(expected_score))
         self.assertEqual(self.profile.xp, 0)
         self.assertFalse(self.client.session["response_accuracy"])
 
@@ -396,7 +421,9 @@ class PracticeViewTests(TestCase):
         session["correct_count"] = 2
         session.save()
 
-        response = self.client.post(self.url, {"answer": "Hello"})
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(self.url, {"answer": "Hello"})
+        assert_single_tracker_fetch(self, queries)
 
         self.assertRedirects(
             response,
@@ -406,7 +433,7 @@ class PracticeViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
-        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.scores, [eval_answer("Hello", "Hello")])
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, PLUS_5_XP)
         self.assertTrue(self.client.session["response_accuracy"])
@@ -427,8 +454,9 @@ class PracticeViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
-        self.assertEqual(strength.correct, 0)
-        self.assertEqual(strength.strength, 0)
+        expected_score = eval_answer("Goodbye", "Hello")
+        self.assertEqual(strength.scores, [expected_score])
+        self.assertEqual(strength.strength, round(expected_score))
         self.assertEqual(self.profile.xp, 0)
         self.assertFalse(self.client.session["response_accuracy"])
         self.assertIsNone(self.client.session["xp_reward"])
@@ -536,7 +564,9 @@ class ReviewViewTests(TestCase):
     def test_passing_post_updates_strength_xp_and_quiz_counts(self):
         strength = self.create_strength("Bonjour")
 
-        response = self.client.post(self.url, {"answer": "Hello"})
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(self.url, {"answer": "Hello"})
+        assert_single_tracker_fetch(self, queries)
 
         self.assertRedirects(
             response,
@@ -546,7 +576,7 @@ class ReviewViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
-        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.scores, [eval_answer("Hello", "Hello")])
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, PLUS_5_XP)
         self.assertTrue(self.client.session["response_accuracy"])
@@ -644,7 +674,9 @@ class AccentViewTests(TestCase):
         session["user_phrase_strength_id"] = strength.pk
         session.save()
 
-        response = self.client.post(self.url, {"answer": "C'est génial!"})
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(self.url, {"answer": "C'est génial!"})
+        assert_single_tracker_fetch(self, queries)
 
         self.assertRedirects(
             response,
@@ -654,7 +686,7 @@ class AccentViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
-        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.scores, [eval_answer("C'est génial!", "C'est génial!")])
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, PLUS_9_XP)
         self.assertTrue(self.client.session["response_accuracy"])
@@ -678,8 +710,9 @@ class AccentViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
-        self.assertEqual(strength.correct, 0)
-        self.assertEqual(strength.strength, 0)
+        expected_score = eval_answer("Hello", "Hello!")
+        self.assertEqual(strength.scores, [expected_score])
+        self.assertEqual(strength.strength, round(expected_score))
         self.assertEqual(self.profile.xp, 0)
         self.assertFalse(self.client.session["response_accuracy"])
         self.assertIsNone(self.client.session["xp_reward"])
@@ -696,6 +729,10 @@ class AccentViewTests(TestCase):
         strength.refresh_from_db()
         self.assertEqual(response.status_code, 302)
         self.assertFalse(self.client.session["response_accuracy"])
+        self.assertEqual(
+            strength.scores,
+            [eval_answer("Cafe!", "Café!")],
+        )
 
     def test_get_completes_quiz_after_quiz_length(self):
         self.create_strength("Bonjour", "Hello")
@@ -1116,10 +1153,12 @@ class BlockLearnViewTests(TestCase):
         session["user_phrase_strength_id"] = strength.pk
         session.save()
 
-        response = self.client.post(
-            reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
-            {"answer": "Hello world"},
-        )
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
+                {"answer": "Hello world"},
+            )
+        assert_single_tracker_fetch(self, queries)
 
         self.assertRedirects(
             response,
@@ -1129,7 +1168,8 @@ class BlockLearnViewTests(TestCase):
         strength.refresh_from_db()
         self.profile.refresh_from_db()
         self.assertTrue(strength.learned)
-        self.assertEqual(strength.correct, 1)
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.scores, [eval_answer("Hello world", "Hello world")])
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, 2)
         self.assertTrue(self.client.session["response_accuracy"])
@@ -1156,11 +1196,11 @@ class UserPhraseStrengthTestCase(TestCase):
 
         # Create user phrase strength objects
         UserPhraseStrength.objects.create(user=foo, phrase=salut)
-        UserPhraseStrength.objects.create(user=bar, phrase=salut, learned=True, views=1, correct=1, strength=100)
-        UserPhraseStrength.objects.create(user=foo, phrase=hi, learned=True, views=23, correct=0, strength=0)
-        UserPhraseStrength.objects.create(user=bar, phrase=hi, learned=True, views=-1, correct=0, strength=0)
-        UserPhraseStrength.objects.create(user=foo, phrase=bonjour, learned=True, views=1, correct=-1, strength=0)
-        UserPhraseStrength.objects.create(user=bar, phrase=coucou, learned=True, views=1, correct=1, strength=-1)
+        UserPhraseStrength.objects.create(user=bar, phrase=salut, learned=True, views=1, strength=100)
+        UserPhraseStrength.objects.create(user=foo, phrase=hi, learned=True, views=23, strength=0)
+        UserPhraseStrength.objects.create(user=bar, phrase=hi, learned=True, views=-1, strength=0)
+        UserPhraseStrength.objects.create(user=foo, phrase=bonjour, learned=True, views=1, scores=[-1], strength=0)
+        UserPhraseStrength.objects.create(user=bar, phrase=coucou, learned=True, views=1, strength=-1)
         UserPhraseStrength.objects.create(user=foo, phrase=blank_phrase)
         UserPhraseStrength.objects.create(user=bar, phrase=moi)
 
@@ -1180,8 +1220,43 @@ class UserPhraseStrengthTestCase(TestCase):
         user_phrase_strength = UserPhraseStrength.objects.get(user=foo, phrase=salut)
         self.assertEqual(user_phrase_strength.learned, False)
         self.assertEqual(user_phrase_strength.views, 0)
-        self.assertEqual(user_phrase_strength.correct, 0)
+        self.assertEqual(user_phrase_strength.scores, [])
         self.assertEqual(user_phrase_strength.strength, 0)
+
+    def test_record_score_updates_views_history_and_strength(self):
+        user_phrase_strength = UserPhraseStrength.objects.get(
+            user=User.objects.get(username="foo"),
+            phrase=Phrase.objects.get(phrase="Salut"),
+        )
+
+        user_phrase_strength.record_score(75.5)
+        user_phrase_strength.record_score(84.5)
+
+        self.assertEqual(user_phrase_strength.views, 2)
+        self.assertEqual(user_phrase_strength.scores, [75.5, 84.5])
+        self.assertEqual(user_phrase_strength.strength, 80)
+
+    def test_record_score_keeps_only_the_seven_most_recent_scores(self):
+        user_phrase_strength = UserPhraseStrength.objects.get(
+            user=User.objects.get(username="foo"),
+            phrase=Phrase.objects.get(phrase="Salut"),
+        )
+
+        for score in range(1, 9):
+            user_phrase_strength.record_score(score)
+
+        self.assertEqual(user_phrase_strength.views, 8)
+        self.assertEqual(user_phrase_strength.scores, [2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(user_phrase_strength.strength, 5)
+
+    def test_record_score_rejects_out_of_range_value(self):
+        user_phrase_strength = UserPhraseStrength.objects.get(
+            user=User.objects.get(username="foo"),
+            phrase=Phrase.objects.get(phrase="Salut"),
+        )
+
+        with self.assertRaises(ValidationError):
+            user_phrase_strength.record_score(101)
 
     def test_valid_user_phrase_strength_default_values(self):
         foo = User.objects.get(username="foo")
@@ -1207,7 +1282,7 @@ class UserPhraseStrengthTestCase(TestCase):
         user_phrase_strength = UserPhraseStrength.objects.get(user=bar, phrase=hi)
         self.assertFalse(user_phrase_strength.is_valid_user_phrase_strength())
 
-    def test_invalid_user_phrase_strength_w_negative_correct_answers(self):
+    def test_invalid_user_phrase_strength_w_out_of_range_score(self):
         foo = User.objects.get(username="foo")
         bonjour = Phrase.objects.get(phrase="Bonjour")
         user_phrase_strength = UserPhraseStrength.objects.get(user=foo, phrase=bonjour)

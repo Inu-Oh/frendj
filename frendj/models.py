@@ -1,4 +1,7 @@
+import math
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
 from django.core.validators import MinLengthValidator
 from django.db import models
@@ -129,12 +132,14 @@ class Distractor(models.Model):
 
 
 class UserPhraseStrength(models.Model):
+    MAX_SCORES = 7
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name='user_phrase_strength')
     phrase = models.ForeignKey(Phrase, on_delete=models.CASCADE)
     learned = models.BooleanField(default=False)
     views = models.IntegerField(default=0)
-    correct = models.IntegerField(default=0)
+    scores = models.JSONField(default=list)
     strength = models.IntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -142,6 +147,19 @@ class UserPhraseStrength(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user', 'phrase'], name='unique_user_phrase_strength')
         ]
+
+    def record_score(self, score: float) -> None:
+        if (
+            isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or not math.isfinite(score)
+            or not 0 <= score <= 100
+        ):
+            raise ValidationError("Score must be a finite number between 0 and 100.")
+
+        self.scores = [*self.scores, score][-self.MAX_SCORES:]
+        self.views += 1
+        self.strength = round(sum(self.scores) / len(self.scores))
     
     def is_valid_user_phrase_strength(self):
         User = get_user_model()
@@ -151,10 +169,20 @@ class UserPhraseStrength(models.Model):
         phrase_language_test = self.phrase.language in ["French", "English"]
         learned_test = self.learned in [True, False]
         views_count_test = self.views >= 0
-        correct_count_test = self.correct >= 0
+        scores_test = (
+            isinstance(self.scores, list)
+            and len(self.scores) <= self.MAX_SCORES
+            and all(
+                isinstance(score, (int, float))
+                and not isinstance(score, bool)
+                and math.isfinite(score)
+                and 0 <= score <= 100
+                for score in self.scores
+            )
+        )
         strength_score_test = 0 <= self.strength <= 100
         return (user_test and phrase_test and phrase_length_test and learned_test
-                and views_count_test and correct_count_test and strength_score_test
+                and views_count_test and scores_test and strength_score_test
                 and phrase_language_test)
 
     def __str__(self):
