@@ -250,21 +250,16 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update({
-            'profile': get_profile(self.request),
-            'test_form': self.form_class(),
-        })
+        context['profile'] = get_profile(self.request)
+        context.setdefault('test_form', self.form_class())
         return context
 
     def post(self, request):
         profile = get_profile(request)
-        test_form = CsvForm(request.POST)
+        test_form = self.form_class(request.POST)
 
         if not test_form.is_valid():
-            context = {
-                'profile': profile,
-                'test_form': test_form,
-            }
+            context = self.get_context_data(test_form=test_form)
             return render(request, self.template_name, context)
 
         # Try to create from CSV file a list of dictionaries to verify data
@@ -381,17 +376,24 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                         translations_not_allowed_rows.append(
                             f'"{translation}" at row {row}'
                         )
-                    elif not translation:
+                        continue
+                    if not translation:
                         translations_blank_rows.append(str(row))
+                        continue
+                    if translation in duplicate_check:
+                        translations_duplicate_rows.append(f'"{translation}" at row {row}')
+                        continue
                     elif not ALLOWED_PHRASE.fullmatch(translation):
                         translations_not_allowed_rows.append(
                             f'"{translation}" at row {row}'
                         )
+                        continue
                     elif len(translation) > 248:
                         translations_too_long_rows.append(f'"{translation}" at row {row}')
-                    elif translation in duplicate_check:
-                        translations_duplicate_rows.append(f'"{translation}" at row {row}')
+                        continue
                     duplicate_check.add(translation)
+
+
 
         # Track messages by category
         id_errors = []
