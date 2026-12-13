@@ -540,8 +540,9 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         # If check finds no errors redirect to update DB page
         return redirect(reverse_lazy('staff:phrase_import'))
 
-
-class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
+# TODO - get_context_data() now does substantial preview-building work and requires data_list. A cleaner longer-term split would be a build_import_preview(data_list) helper or service, leaving get_context_data() to assemble the template context.
+# TODO - Reduce this class' query count building a phrase-by-ID map and grouping/prefetching translations 
+class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_data.csv. If the CSV is free of errors, POST updates the SQL database.
@@ -555,6 +556,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         'frendj.change_phrase',
         'frendj.change_translation',
     ]
+    form_class = CsvForm
     template_name = 'staff/phrase_import.html'
 
     # Try to create from CSV file a list of dictionaries to verify SQL data
@@ -643,34 +645,37 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         return error
 
     def get(self, request):
-        profile = get_profile(request)
-        phrases = Phrase.objects.all()
-        translations = Translation.objects.all()
-        update_form = CsvForm()
-
         # Check that phrase IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
         if not error:
-            phrases = Phrase.objects.all()
-            error = self.check_csv_for_errors(data_list, phrases, error)
+            error = self.check_csv_for_errors(
+                data_list, Phrase.objects.all(), error
+            )
         
         # If any error was found, redirect back to PhraseCsvTestView
         if error or not data_list:
             return render(request, 'staff/phrase_error_redirect.html')
 
+        context = self.get_context_data(data_list=data_list)
+
+        return render(request, self.template_name, context)
+
+    def get_context_data(self, **kwargs):
+        data_list = kwargs.pop('data_list')
+        context = super().get_context_data(**kwargs)
+
+        phrases = Phrase.objects.all()
+        translations = Translation.objects.all()
+
         # Compare CSV data with database content and get stats
         stored_phrase_count = phrases.count()
-        total = 0
         phrase_changes = []
         phrases_edited = 0
         new = []
         csv_phrase_ids = []
 
-
         # Count all the items in the data list
         for item in data_list:
-            total += 1
-
             # Count new items as those without a phrase ID
             if not item['phrase_id']:
                 new.append((item["phrase"], item['phrase_lang']))
@@ -685,7 +690,6 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 if phrase.phrase != item["phrase"]:
                     phrase_changes.append(f"{phrase} (change phrase) -> {item['phrase']}")
                     phrase_to_be_edited = True
-                # TODO - add logic for phrases that will be deleted
                 current_module_name = phrase.module.name if phrase.module else ""
                 if current_module_name.casefold() != item['module_name'].casefold():
                     phrase_changes.append(f"{phrase} (change module): {current_module_name} -> {item['module_name']}")
@@ -708,9 +712,8 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         csv_modules = {item['module_name'].casefold() for item in data_list}
         modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
 
-        context = {
-            'profile': profile,
-            'update_form': update_form,
+        context.update({
+            'profile': get_profile(self.request),
             'stored_phrase_count': stored_phrase_count,
             'new_phrase_count': len(new),
             'added_phrases': new,
@@ -721,8 +724,9 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
             'phrases_to_be_deleted': phrases_to_be_deleted,
             'deleted_modules_count': len(modules_to_be_deleted),
             'modules_to_be_deleted': modules_to_be_deleted,
-        }
-        return render(request, self.template_name, context)
+        })
+        context.setdefault('update_form', self.form_class())
+        return context
 
     def post(self, request):
         profile = get_profile(request)
