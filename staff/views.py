@@ -18,6 +18,7 @@ from django.urls import reverse, reverse_lazy
 from django.views.generic import UpdateView, CreateView, ListView, View, TemplateView
 
 from frendj.models import Module, Phrase, Translation, Distractor, UserPhraseStrength
+from frendj.views import get_profile
 from accounts.models import Profile
 
 from .forms import (
@@ -230,7 +231,7 @@ class UpdateDistractorView(LoginRequiredMixin, StaffRequiredMixin, PermissionReq
     
 
 # Two views for mass database updates from CSV to SQL
-class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, View):
+class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. Tests whether import_data.csv is correctly populated to mass edit data.
     Otherwise it provides feedback on errors that need correction.
@@ -244,24 +245,19 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         'frendj.change_phrase',
         'frendj.change_translation',
     ]
+    form_class = CsvForm
     template_name = 'staff/phrase_csv_test.html'
 
-    # TODO - REVIEW if profile is still needed here
-    def get_profile(self):
-        return get_object_or_404(Profile, user=self.request.user)
-
-    def get(self, request):
-        profile = self.get_profile()
-        test_form = CsvForm()
-
-        context = {
-            'profile': profile,
-            'test_form': test_form,
-        }
-        return render(request, self.template_name, context)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update({
+            'profile': get_profile(self.request),
+            'test_form': self.form_class(),
+        })
+        return context
 
     def post(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         test_form = CsvForm(request.POST)
 
         if not test_form.is_valid():
@@ -643,12 +639,9 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 duplicate_check.add(translation)
 
         return error
-        
-    def get_profile(self):
-        return get_object_or_404(Profile, user=self.request.user)
 
     def get(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         phrases = Phrase.objects.all()
         translations = Translation.objects.all()
         update_form = CsvForm()
@@ -730,7 +723,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
@@ -990,11 +983,8 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
     ]
     template_name = 'staff/distractor_csv_test.html'
 
-    def get_profile(self):
-        return get_object_or_404(Profile, user=self.request.user)
-
     def get(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         test_form = CsvForm()
 
         context = {
@@ -1004,7 +994,7 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         test_form = CsvForm(request.POST)
 
         if not test_form.is_valid():
@@ -1277,11 +1267,8 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
 
         return error
 
-    def get_profile(self):
-        return get_object_or_404(Profile, user=self.request.user)
-
     def get(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         distractors = Distractor.objects.all()
         update_form = CsvForm()
 
@@ -1349,7 +1336,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         return render(request, self.template_name, context)
 
     def post(self, request):
-        profile = self.get_profile()
+        profile = get_profile(request)
         update_form = CsvForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
