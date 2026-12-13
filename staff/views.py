@@ -973,7 +973,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         return redirect(reverse_lazy('frendj:glossary'))
 
 
-class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
+class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. Tests whether import_distractos.csv is correctly populated to mass
     edit DB data. Otherwise it provides feedback on errors that need correction.
@@ -983,27 +983,21 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         'frendj.add_distractor',
         'frendj.change_distractor',
     ]
+    form_class = CsvForm
     template_name = 'staff/distractor_csv_test.html'
 
-    def get(self, request):
-        profile = get_profile(request)
-        test_form = CsvForm()
-
-        context = {
-            'profile': profile,
-            'test_form': test_form,
-        }
-        return render(request, self.template_name, context)
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['profile'] = get_profile(self.request)
+        context.setdefault('test_form', self.form_class())
+        return context
 
     def post(self, request):
         profile = get_profile(request)
         test_form = CsvForm(request.POST)
 
         if not test_form.is_valid():
-            context = {
-                'profile': profile,
-                'test_form': test_form,
-            }
+            context = self.get_context_data(test_form=test_form)
             return render(request, self.template_name, context)
 
         # Try to create from CSV file a list of dictionaries to verify data
