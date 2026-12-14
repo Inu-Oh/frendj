@@ -540,8 +540,9 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         # If check finds no errors redirect to update DB page
         return redirect(reverse_lazy('staff:phrase_import'))
 
-# TODO - get_context_data() now does substantial preview-building work and requires data_list. A cleaner longer-term split would be a build_import_preview(data_list) helper or service, leaving get_context_data() to assemble the template context.
-# TODO - Reduce this class' query count building a phrase-by-ID map and grouping/prefetching translations 
+# TODO - get_context_data() now does substantial preview-building work and requires data_list. A cleaner longer-term
+# split would be a build_import_preview(data_list) helper or service, leaving get_context_data() to assemble the template context.
+# TODO - Reduce this class' query count by building a phrase-by-ID map and grouping/prefetching translations
 class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
@@ -576,7 +577,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                             'phrase_lang': row[3].strip().title(),
                             'translations': loads(row[4])
                         })
-        # If an error occurs return error to redirect back to PhraseCsvTestView
+        # If an error occurs, redirect back to DistractorCsvTestView.
                     except (ValueError, IndexError):
                         error = True
                         break
@@ -1190,7 +1191,8 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         return redirect(reverse_lazy('staff:distractor_import'))
 
 
-class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, ListView):
+# TODO: Extract preview construction from get_context_data.
+class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
     import_distractor.csv. If the CSV is free of errors, POST updates the Postgres DB.
@@ -1200,6 +1202,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         'frendj.add_distractor',
         'frendj.change_distractor',
     ]
+    form_class = CsvForm
     template_name = 'staff/distractor_import.html'
 
     # Try to create from CSV file a list of dictionaries to verify SQL data
@@ -1268,23 +1271,33 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         return error
 
     def get(self, request):
-        profile = get_profile(request)
-        distractors = Distractor.objects.all()
-        update_form = CsvForm()
-
         # Check that distractor IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
         if not error:
-            distractors = Distractor.objects.all()
-            error = self.check_csv_for_errors(data_list, distractors, error)
+            distractors = list(Distractor.objects.all())
+            error = self.check_csv_for_errors(
+                data_list, distractors, error
+            )
 
         # If any error was found, redirect back to DistractorCsvTestView
         if error or not data_list:
             return render(request, 'staff/distractor_error_redirect.html')
 
+        context = self.get_context_data(
+            data_list=data_list,
+            distractors=distractors,
+        )
+
+        return render(request, self.template_name, context)
+
+    def get_context_data(self, **kwargs):
+        data_list = kwargs.pop('data_list')
+        distractors = kwargs.pop('distractors')
+        context = super().get_context_data(**kwargs)
+
         # Compare CSV data with database content and get stats
-        stored_distractor_count = distractors.count()
-        total = 0
+        distractor_by_id = {d.pk: d for d in distractors}
+        stored_distractor_count = len(distractors)
         changed = []
         distractors_edited = 0
         new = []
@@ -1292,8 +1305,6 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
 
         # Count all the distractors in the data list
         for item in data_list:
-            total += 1
-
             # Count new distractors as those without an ID 
             if not item['id']:
                 new.append((item['word'], item['language']))
@@ -1301,7 +1312,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
             else:
                 csv_ids.append(int(item['id']))
                 distractor_to_be_edited = False
-                distractor = distractors.get(pk=item['id'])
+                distractor = distractor_by_id[item['id']]
                 if distractor.language != item['language']:
                     changed.append(f"{distractor} (change language): {distractor.language} -> {item['language']}")
                     distractor_to_be_edited = True
@@ -1321,9 +1332,8 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                 distractors_to_be_deleted.append(distractor)
         to_be_deleted_count = len(distractors_to_be_deleted)
 
-        context = {
-            'profile': profile,
-            'update_form': update_form,
+        context.update({
+            'profile': get_profile(self.request),
             'stored_distractor_count': stored_distractor_count,
             'new': len(new),
             'added_distractors': new,
@@ -1332,8 +1342,9 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
             'edited_distractors': changed,
             'to_be_deleted': to_be_deleted_count,
             'distractors_to_be_deleted': distractors_to_be_deleted,
-        }
-        return render(request, self.template_name, context)
+        })
+        context.setdefault('update_form', self.form_class())
+        return context
 
     def post(self, request):
         profile = get_profile(request)
