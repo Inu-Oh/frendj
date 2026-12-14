@@ -1,4 +1,5 @@
 import os
+from collections import defaultdict
 from csv import reader, DictWriter, Error as CSV_Error
 from json import loads, dumps
 from pathlib import Path
@@ -542,7 +543,6 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
 
 # TODO - get_context_data() now does substantial preview-building work and requires data_list. A cleaner longer-term
 # split would be a build_import_preview(data_list) helper or service, leaving get_context_data() to assemble the template context.
-# TODO - Reduce this class' query count by building a phrase-by-ID map and grouping/prefetching translations
 class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
@@ -559,6 +559,10 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
     ]
     form_class = CsvForm
     template_name = 'staff/phrase_import.html'
+
+    @staticmethod
+    def get_translation_language(phrase_language):
+        return "English" if phrase_language == "French" else "French"
 
     # Try to create from CSV file a list of dictionaries to verify SQL data
     def try_to_read_csv(self, file_path):
@@ -649,32 +653,44 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         # Check that phrase IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
         if not error:
+            phrases = list(Phrase.objects.select_related("module"))
             error = self.check_csv_for_errors(
-                data_list, Phrase.objects.all(), error
+                data_list, phrases, error
             )
         
         # If any error was found, redirect back to PhraseCsvTestView
         if error or not data_list:
             return render(request, 'staff/phrase_error_redirect.html')
 
-        context = self.get_context_data(data_list=data_list)
+        context = self.get_context_data(
+            data_list=data_list,
+            phrases=phrases
+        )
 
         return render(request, self.template_name, context)
 
     def get_context_data(self, **kwargs):
         data_list = kwargs.pop('data_list')
+        phrases = kwargs.pop('phrases')
         context = super().get_context_data(**kwargs)
 
-        phrases = Phrase.objects.all()
-        translations = Translation.objects.all()
-
         # Compare CSV data with database content and get stats
-        stored_phrase_count = phrases.count()
+        csv_phrase_ids = {
+            item['phrase_id']
+            for item in data_list
+            if item['phrase_id'] is not None
+        }
+        translations = list(
+            Translation.objects.filter(phrase_id__in=csv_phrase_ids)
+        )
+        translations_by_phrase_id = defaultdict(list)
+        for translation in translations:
+            translations_by_phrase_id[translation.phrase_id].append(translation)
+        phrase_by_id = {p.pk: p for p in phrases}
+        stored_phrase_count = len(phrases)
         phrase_changes = []
         phrases_edited = 0
         new = []
-        csv_phrase_ids = []
-
         # Count all the items in the data list
         for item in data_list:
             # Count new items as those without a phrase ID
@@ -682,9 +698,8 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 new.append((item["phrase"], item['phrase_lang']))
             # Track all changes to be made to phrases in the CSV
             else:
-                csv_phrase_ids.append(int(item['phrase_id']))
                 phrase_to_be_edited = False
-                phrase = phrases.get(pk=item['phrase_id'])
+                phrase = phrase_by_id[item['phrase_id']]
                 if phrase.language != item['phrase_lang']:
                     phrase_changes.append(f"{phrase} (change language): {phrase.language} -> {item['phrase_lang']}")
                     phrase_to_be_edited = True
@@ -698,11 +713,21 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 # Create sets to compare changes to each phrase's translations
                 old_translations = set()
                 new_translations = set(item['translations'])
-                phrase_translations = translations.filter(phrase=phrase)
+                phrase_translations = translations_by_phrase_id.get(phrase.pk, [])
                 for translation in phrase_translations:
                     old_translations.add(translation.translation)
                 if old_translations != new_translations:
                     phrase_changes.append(f"{phrase.phrase} (change translations): {', '.join(old_translations)} -> {', '.join(new_translations)}")
+                    phrase_to_be_edited = True
+                translation_language = self.get_translation_language(item['phrase_lang'])
+                if any(
+                    translation.language != translation_language
+                    for translation in phrase_translations
+                ):
+                    phrase_changes.append(
+                        f"{phrase.phrase} (change translation languages) -> "
+                        f"{translation_language}"
+                    )
                     phrase_to_be_edited = True
                 if phrase_to_be_edited:
                     phrases_edited += 1
@@ -749,6 +774,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         edited_phrases = 0
         edited_phrase_objs = 0
         edited_phrase_languages = 0
+        edited_translation_languages = 0
         
         # Final check for CSV errors before updating the database
         data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
@@ -838,15 +864,15 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                             translation.translation
                             for translation in phrase_translations
                         }
-                        translation_language = (
-                            "English"
-                            if item['phrase_lang'] == "French"
-                            else "French"
-                        )
+                        translation_language = self.get_translation_language(item['phrase_lang'])
                         for translation in phrase_translations:
                             if translation.translation not in csv_translation_set:
                                 translation.delete()
                                 deleted_translations += 1
+                            elif translation.language != translation_language:
+                                translation.language = translation_language
+                                translation.save(update_fields=["language"])
+                                edited_translation_languages += 1
                         for new_translation in csv_translation_set - stored_translation_set:
                             Translation.objects.create(
                                 language=translation_language,
@@ -861,11 +887,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                             module=module,
                         )
                         added_phrases += 1
-                        translation_language = (
-                            "English"
-                            if item['phrase_lang'] == "French"
-                            else "French"
-                        )
+                        translation_language = self.get_translation_language(item['phrase_lang'])
                         for translation in item['translations']:
                             Translation.objects.create(
                                 language=translation_language,
@@ -967,6 +989,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 f"Phrases edited: {edited_phrases}\n"
                 f"Phrase objects edited: {edited_phrase_objs}\n"
                 f"Phrase languages edited: {edited_phrase_languages}\n"
+                f"Translation languages edited: {edited_translation_languages}\n"
                 f"Phrases deleted: {deleted_phrases}\n"
                 f"Translations added: {added_translations}\n"
                 f"Translations deleted: {deleted_translations}\n"

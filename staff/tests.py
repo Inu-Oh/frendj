@@ -632,6 +632,39 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertEqual(response.context["phrases_edited"], 0)
         self.assertContains(response, "Nothing to change")
 
+    def test_get_maps_translations_to_their_own_phrases(self):
+        module = Module.objects.create(name="Basics")
+        first_phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        second_phrase = Phrase.objects.create(
+            language="French",
+            phrase="merci",
+            module=module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=first_phrase,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="thank you",
+            phrase=second_phrase,
+        )
+
+        response = self.get_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{first_phrase.pk},Basics,bonjour,French,"[""hello""]"\n'
+            f'{second_phrase.pk},Basics,merci,French,"[""thank you""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase_changes"], [])
+        self.assertEqual(response.context["total_changes_to_phrases"], 0)
+
     def test_get_renders_redirect_notice_for_empty_or_invalid_csv(self):
         csv_files = (
             "",
@@ -787,6 +820,41 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertContains(response, "Phrases added: 1")
         self.assertContains(response, "Phrases deleted: 1")
         self.assertContains(response, "alert-success")
+
+    def test_post_updates_translation_language_when_phrase_language_changes(self):
+        module = Module.objects.create(name="Basics")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        translation = Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=phrase,
+        )
+        csv_content = (
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},Basics,bonjour,English,"[""hello""]"\n'
+        )
+
+        with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+            csv_path = Path(csv_dir) / "phrases.csv"
+            csv_path.write_text(csv_content, encoding="utf-8")
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", export_dir),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+
+        phrase.refresh_from_db()
+        translation.refresh_from_db()
+        self.assertEqual(phrase.language, "English")
+        self.assertEqual(translation.language, "French")
+        self.assertContains(response, "Translation languages edited: 1")
 
     def test_glossary_displays_success_message_after_redirect(self):
         message_text = "Phrases added: 1\nModules added: 0"
