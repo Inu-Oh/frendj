@@ -6,6 +6,7 @@ from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, 
 from django.db.models.functions import Cast, NullIf, Round
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.urls import reverse_lazy
 from django.views.generic import TemplateView, View, ListView
@@ -564,6 +565,7 @@ class LearnView(LoginRequiredMixin, View):
             if passed:
                 Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_5_XP)
             user_phrase_strength.learned = True
+            user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
 
         # Store session data for feedback view
@@ -703,6 +705,7 @@ class BlockLearnView(LoginRequiredMixin, View):
             if passed:
                 Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_2_XP)
             user_phrase_strength.learned = True
+            user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
         
         # Store data in session for feedback view
@@ -813,6 +816,7 @@ class PracticeView(LoginRequiredMixin, TemplateView):
             if passed:
                 Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_5_XP)
                 request.session['correct_count'] = request.session.get('correct_count', 0) + 1
+            user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
         
         # Store data in session for feedback view and increment test count
@@ -847,12 +851,13 @@ class ReviewView(LoginRequiredMixin, TemplateView):
         strengths = UserPhraseStrength.objects.filter(
             user=self.request.user,
             learned=True,
+            last_tested_at__isnull=False,
         ).filter(Exists(translated_phrases))
         if for_update:
             strengths = strengths.select_for_update()
         return (
             strengths.select_related('phrase')
-            .order_by('updated_at', 'pk')
+            .order_by('last_tested_at', 'pk')
             .first()
         )
 
@@ -923,6 +928,7 @@ class ReviewView(LoginRequiredMixin, TemplateView):
             if passed:
                 Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_5_XP)
                 request.session['correct_count'] = request.session.get('correct_count', 0) + 1
+            user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
 
         # Store data in session for feedback view and increment test count
@@ -1091,6 +1097,7 @@ class AccentView(LoginRequiredMixin, TemplateView):
             user_phrase_strength.record_score(best_score)
             if passed:
                 Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_9_XP)
+            user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
 
         # Store data in session for feedback view and increment test count

@@ -490,7 +490,14 @@ class ReviewViewTests(TestCase):
         self.client.force_login(self.user)
         self.url = reverse("frendj:review")
 
-    def create_strength(self, phrase_text, *, learned=True, translated=True):
+    def create_strength(
+        self,
+        phrase_text,
+        *,
+        learned=True,
+        translated=True,
+        tested=True,
+    ):
         phrase = Phrase.objects.create(
             language="French",
             phrase=phrase_text,
@@ -500,6 +507,7 @@ class ReviewViewTests(TestCase):
             user=self.user,
             phrase=phrase,
             learned=learned,
+            last_tested_at=timezone.now() if tested else None,
         )
         if translated:
             Translation.objects.create(
@@ -512,12 +520,13 @@ class ReviewViewTests(TestCase):
     def test_get_initializes_quiz_and_selects_oldest_eligible_phrase(self):
         older = self.create_strength("Bonjour")
         newer = self.create_strength("Salut")
+        untested = self.create_strength("Jamais teste", tested=False)
         now = timezone.now()
         UserPhraseStrength.objects.filter(pk=older.pk).update(
-            updated_at=now - timedelta(days=2),
+            last_tested_at=now - timedelta(days=2),
         )
         UserPhraseStrength.objects.filter(pk=newer.pk).update(
-            updated_at=now - timedelta(days=1),
+            last_tested_at=now - timedelta(days=1),
         )
 
         response = self.client.get(self.url)
@@ -542,6 +551,17 @@ class ReviewViewTests(TestCase):
             fetch_redirect_response=False,
         )
         self.assertNotIn("quiz_complete_msg", self.client.session)
+
+    def test_get_redirects_home_when_learned_phrases_have_not_been_tested(self):
+        self.create_strength("Untested", tested=False)
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
 
     def test_get_completes_quiz_and_home_displays_message_once(self):
         self.create_strength("Bonjour")
@@ -582,6 +602,21 @@ class ReviewViewTests(TestCase):
         self.assertTrue(self.client.session["response_accuracy"])
         self.assertEqual(self.client.session["test_count"], 2)
         self.assertEqual(self.client.session["correct_count"], 1)
+        self.assertIsNotNone(strength.last_tested_at)
+
+    def test_invalid_post_does_not_update_last_tested_at(self):
+        strength = self.create_strength("Bonjour")
+        original_test_time = timezone.now() - timedelta(days=4)
+        UserPhraseStrength.objects.filter(pk=strength.pk).update(
+            last_tested_at=original_test_time,
+        )
+
+        response = self.client.post(self.url, {"answer": ""})
+
+        self.assertEqual(response.status_code, 200)
+        strength.refresh_from_db()
+        self.assertEqual(strength.last_tested_at, original_test_time)
+        self.assertTrue(response.context["form"].has_error("answer", "required"))
 
 
 class AccentViewTests(TestCase):
@@ -1460,6 +1495,9 @@ class LoginStrengthDecaySignalTests(TestCase):
         UserPhraseStrength.objects.filter(pk=recent.pk).update(
             updated_at=now - timedelta(hours=12)
         )
+        UserPhraseStrength.objects.filter(pk=decayed.pk).update(
+            last_tested_at=now - timedelta(days=5)
+        )
         UserPhraseStrength.objects.filter(pk=unlearned.pk).update(
             updated_at=now - timedelta(days=3)
         )
@@ -1485,6 +1523,10 @@ class LoginStrengthDecaySignalTests(TestCase):
         other_user_phrase.refresh_from_db()
         self.assertEqual(decayed.strength, 25)
         self.assertEqual(decayed.updated_at, now)
+        self.assertEqual(
+            decayed.last_tested_at,
+            now - timedelta(days=5),
+        )
         self.assertEqual(clamped.strength, 0)
         self.assertEqual(clamped.updated_at, now)
         self.assertEqual(recent.strength, 80)

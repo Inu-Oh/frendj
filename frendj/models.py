@@ -141,7 +141,9 @@ class UserPhraseStrength(models.Model):
     views = models.IntegerField(default=0)
     scores = models.JSONField(default=list)
     strength = models.IntegerField(default=0)
+
     updated_at = models.DateTimeField(auto_now=True)
+    last_tested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
