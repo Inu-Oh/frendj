@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, OuterRef, Q, Sum, Value
@@ -37,7 +39,7 @@ RESET_SCORE = 0
 
 # Unassessed defaults
 UNASSESSED_ACCURACY = False
-UNASSESSED_SCORE = -1
+UNASSESSED_SCORE = -1.0
 
 
 def clear_session_data(request, *previous_question_data) -> None:
@@ -45,17 +47,15 @@ def clear_session_data(request, *previous_question_data) -> None:
         request.session.pop(data_key, None)
 
 
-def end_module(request, module, module_strength):
+def end_module(request, module: str, module_strength: int) -> HttpResponseRedirect:
     msg = f'<h5 class="pb-3">Congrats!</h5><p><b>{module}'
     msg += f'</b> module complete</p><p class="fs-4">Grade: {module_strength}%</p>'
     request.session['module_complete_msg'] = msg
     return redirect(reverse_lazy('frendj:home'))
 
 
-# TODO - reivise to add current session info via arguments instead
-def end_quiz(request, quiz_name) -> HttpResponseRedirect:
-    del request.session['test_count']
-    correct_count = request.session['correct_count']
+def end_quiz(request, quiz_name: str, correct_count: int) -> HttpResponseRedirect:
+    request.session.pop('test_count', None)
     msg = f'<h5 class="pb-3">{quiz_name} quiz done!</h5><p>You got '
     msg += f'{correct_count} out of {QUIZ_LENGTH}.</p><p class="fs-4">Grade: '
     msg += f'{round( (correct_count / QUIZ_LENGTH) * 100 )}%'
@@ -192,7 +192,7 @@ def feedback(
     return format_html('<span class="text-success">{}</span>', html_str)
 
 
-def get_distractors(language):
+def get_distractors(language: str) -> list[str]:
     core_count = randint(0, 2)
     non_core_count = randint(1, 3)
 
@@ -212,11 +212,14 @@ def get_distractors(language):
     return core_words + non_core_words
 
 
-def get_profile(request):
+def get_profile(request) -> Profile:
     return get_object_or_404(Profile, user=request.user)
 
 
-def match_answer(form, translations):
+def match_answer(
+    form: TestForm,
+    translations: Iterable[Translation],
+) -> tuple[float, str, str]:
     # Set up all data needed to evaluate the user answer
     raw_answer = form.cleaned_data['answer'].strip()
     translations = list(translations)
@@ -751,11 +754,11 @@ class PracticeView(LoginRequiredMixin, TemplateView):
         if request.session.get('testing_view') !=  self.testing_view:
             request.session['testing_view'] = self.testing_view
         test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
 
         # End exercise after test count reaches set quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
-            return end_quiz(request, self.__class__.__name__[:-4])
+            return end_quiz(request, self.__class__.__name__[:-4], correct_count)
 
         if self.get_next_phrase_strength() is None:
             return redirect(reverse_lazy('frendj:home'))
@@ -861,11 +864,11 @@ class ReviewView(LoginRequiredMixin, TemplateView):
         if request.session.get('testing_view') !=  self.testing_view:
             request.session['testing_view'] = self.testing_view
         test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
 
         # End exerice after test count reaches set quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
-            return end_quiz(request, self.__class__.__name__[:-4])
+            return end_quiz(request, self.__class__.__name__[:-4], correct_count)
 
         # Select question or redirect if not abailable. Add context.
         if self.get_next_phrase_strength() is None:
@@ -995,14 +998,14 @@ class AccentView(LoginRequiredMixin, TemplateView):
         if request.session.get('testing_view') !=  self.testing_view:
             request.session['testing_view'] = self.testing_view
         test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
 
         # Select and save phrase data to context and session for access in POST
         self.get_next_phrase_strength()
 
         # End exercise after test count reaches the quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
-            return end_quiz(request, self.__class__.__name__[:-4])
+            return end_quiz(request, self.__class__.__name__[:-4], correct_count)
 
         # Select question or redirect if not available. Add context.
         if self.get_next_phrase_strength() is None:

@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.urls import reverse, reverse_lazy
-from django.views.generic import UpdateView, CreateView, ListView, View, TemplateView
+from django.views.generic import UpdateView, CreateView, TemplateView
 
 from frendj.models import Module, Phrase, Translation, Distractor, UserPhraseStrength
 from frendj.views import get_profile

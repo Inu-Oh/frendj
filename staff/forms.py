@@ -77,3 +77,10 @@ class UpdateTranslationForm(forms.ModelForm):
 
 class CsvForm(forms.Form):
     widgets = {'any_field': forms.HiddenInput(),}
+
+
+class CsvSwitchForm(forms.Form):
+    delete_missing = forms.BooleanField(
+        required=False,
+        label="Delete objects from data not present in the import CSV"
+    )
