@@ -1214,7 +1214,6 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         return redirect(reverse_lazy('staff:distractor_import'))
 
 
-# TODO: Extract preview construction from get_context_data.
 class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
@@ -1293,47 +1292,22 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
 
         return error
 
-    def get(self, request):
-        # Check that distractor IDs are entered correctly for updates - Set up base data to verify
-        data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
-        if not error:
-            distractors = list(Distractor.objects.all())
-            error = self.check_csv_for_errors(
-                data_list, distractors, error
-            )
-
-        # If any error was found, redirect back to DistractorCsvTestView
-        if error or not data_list:
-            return render(request, 'staff/distractor_error_redirect.html')
-
-        context = self.get_context_data(
-            data_list=data_list,
-            distractors=distractors,
-        )
-
-        return render(request, self.template_name, context)
-
-    def get_context_data(self, **kwargs):
-        data_list = kwargs.pop('data_list')
-        distractors = kwargs.pop('distractors')
-        context = super().get_context_data(**kwargs)
-
-        # Compare CSV data with database content and get stats
+    # Compare CSV data with database content and build template preview values
+    def build_import_preview(self, data_list, distractors):
         distractor_by_id = {d.pk: d for d in distractors}
-        stored_distractor_count = len(distractors)
         changed = []
-        distractors_edited = 0
+        distractor_edit_count = 0
         new = []
-        csv_ids = []
+        csv_ids = set()
 
         # Count all the distractors in the data list
         for item in data_list:
             # Count new distractors as those without an ID 
-            if not item['id']:
+            if item['id'] is None:
                 new.append((item['word'], item['language']))
             # Track all changes to be made to distractors in the CSV
             else:
-                csv_ids.append(int(item['id']))
+                csv_ids.add(item['id'])
                 distractor_to_be_edited = False
                 distractor = distractor_by_id[item['id']]
                 if distractor.language != item['language']:
@@ -1346,7 +1320,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                     changed.append(f"{distractor} (toggle core vocab); {distractor.core_vocab} -> {item['core_vocab']}")
                     distractor_to_be_edited = True
                 if distractor_to_be_edited:
-                    distractors_edited += 1
+                    distractor_edit_count += 1
 
         # Count and track the disractors that will be deleted from the database
         distractors_to_be_deleted = []
@@ -1355,17 +1329,39 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                 distractors_to_be_deleted.append(distractor)
         to_be_deleted_count = len(distractors_to_be_deleted)
 
-        context.update({
-            'profile': get_profile(self.request),
-            'stored_distractor_count': stored_distractor_count,
+        return {
+            'stored_distractor_count': len(distractors),
             'new': len(new),
             'added_distractors': new,
             'total_edits': len(changed),
-            'distractors_edited': distractors_edited,
+            'distractor_edit_count': distractor_edit_count,
             'edited_distractors': changed,
             'to_be_deleted': to_be_deleted_count,
             'distractors_to_be_deleted': distractors_to_be_deleted,
-        })
+        }
+
+    def get(self, request):
+        # Check that distractor IDs are entered correctly for updates - Set up base data to verify
+        data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
+        if error or not data_list:
+            return render(request, 'staff/distractor_error_redirect.html')
+
+        distractors = list(Distractor.objects.all())
+        if self.check_csv_for_errors(data_list, distractors, False):
+            return render(request, 'staff/distractor_error_redirect.html')
+
+        preview = self.build_import_preview(data_list, distractors)
+        context = self.get_context_data(
+            preview=preview,
+        )
+
+        return render(request, self.template_name, context)
+
+    def get_context_data(self, **kwargs):
+        preview = kwargs.pop('preview', {})
+        context = super().get_context_data(**kwargs)
+        context.update(preview)
+        context['profile'] = get_profile(self.request)
         context.setdefault('update_form', self.form_class())
         return context
 
