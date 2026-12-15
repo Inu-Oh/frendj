@@ -541,8 +541,6 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         # If check finds no errors redirect to update DB page
         return redirect(reverse_lazy('staff:phrase_import'))
 
-# TODO - get_context_data() now does substantial preview-building work and requires data_list. A cleaner longer-term
-# split would be a build_import_preview(data_list) helper or service, leaving get_context_data() to assemble the template context.
 class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
     """
     Admin page. GET shows summary of changes that will be made to the database based on
@@ -649,52 +647,25 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
 
         return error
 
-    def get(self, request):
-        # Check that phrase IDs are entered correctly for updates - Set up base data to verify
-        data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
-        if not error:
-            phrases = list(Phrase.objects.select_related("module"))
-            error = self.check_csv_for_errors(
-                data_list, phrases, error
-            )
-        
-        # If any error was found, redirect back to PhraseCsvTestView
-        if error or not data_list:
-            return render(request, 'staff/phrase_error_redirect.html')
-
-        context = self.get_context_data(
-            data_list=data_list,
-            phrases=phrases
-        )
-
-        return render(request, self.template_name, context)
-
-    def get_context_data(self, **kwargs):
-        data_list = kwargs.pop('data_list')
-        phrases = kwargs.pop('phrases')
-        context = super().get_context_data(**kwargs)
-
-        # Compare CSV data with database content and get stats
+    # Compare CSV data with database content and get stats
+    def build_import_preview(self, data_list, phrases):
         csv_phrase_ids = {
             item['phrase_id']
             for item in data_list
             if item['phrase_id'] is not None
         }
-        translations = list(
-            Translation.objects.filter(phrase_id__in=csv_phrase_ids)
-        )
+        translations = list(Translation.objects.filter(phrase_id__in=csv_phrase_ids))
         translations_by_phrase_id = defaultdict(list)
         for translation in translations:
             translations_by_phrase_id[translation.phrase_id].append(translation)
         phrase_by_id = {p.pk: p for p in phrases}
-        stored_phrase_count = len(phrases)
         phrase_changes = []
         phrases_edited = 0
         new = []
         # Count all the items in the data list
         for item in data_list:
             # Count new items as those without a phrase ID
-            if not item['phrase_id']:
+            if item['phrase_id'] is None:
                 new.append((item["phrase"], item['phrase_lang']))
             # Track all changes to be made to phrases in the CSV
             else:
@@ -717,7 +688,11 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 for translation in phrase_translations:
                     old_translations.add(translation.translation)
                 if old_translations != new_translations:
-                    phrase_changes.append(f"{phrase.phrase} (change translations): {', '.join(old_translations)} -> {', '.join(new_translations)}")
+                    phrase_changes.append(
+                        f"{phrase.phrase} (change translations): "
+                        f"{', '.join(sorted(old_translations))} -> "
+                        f"{', '.join(sorted(new_translations))}"
+                    )
                     phrase_to_be_edited = True
                 translation_language = self.get_translation_language(item['phrase_lang'])
                 if any(
@@ -738,9 +713,8 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         csv_modules = {item['module_name'].casefold() for item in data_list}
         modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
 
-        context.update({
-            'profile': get_profile(self.request),
-            'stored_phrase_count': stored_phrase_count,
+        return {
+            'stored_phrase_count': len(phrases),
             'new_phrase_count': len(new),
             'added_phrases': new,
             'total_changes_to_phrases': len(phrase_changes),
@@ -750,7 +724,29 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
             'phrases_to_be_deleted': phrases_to_be_deleted,
             'deleted_modules_count': len(modules_to_be_deleted),
             'modules_to_be_deleted': modules_to_be_deleted,
-        })
+        }
+
+    def get(self, request):
+        # Check that phrase IDs are entered correctly for updates - Set up base data to verify
+        data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
+
+        if error or not data_list:
+            return render(request, 'staff/phrase_error_redirect.html')
+
+        phrases = list(Phrase.objects.select_related("module"))
+        if self.check_csv_for_errors(data_list, phrases, error):
+            return render(request, 'staff/phrase_error_redirect.html')
+
+        preview = self.build_import_preview(data_list, phrases)
+        context = self.get_context_data(preview=preview)
+
+        return render(request, self.template_name, context)
+
+    def get_context_data(self, **kwargs):
+        preview = kwargs.pop('preview', {})
+        context = super().get_context_data(**kwargs)
+        context.update(preview)
+        context['profile'] = get_profile(self.request)
         context.setdefault('update_form', self.form_class())
         return context
 
@@ -1351,9 +1347,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
             return render(request, 'staff/distractor_error_redirect.html')
 
         preview = self.build_import_preview(data_list, distractors)
-        context = self.get_context_data(
-            preview=preview,
-        )
+        context = self.get_context_data(preview=preview)
 
         return render(request, self.template_name, context)
 

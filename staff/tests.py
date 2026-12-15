@@ -960,7 +960,7 @@ class DistractorCsvImportViewTests(TestCase):
         self.assertEqual(response.context["stored_distractor_count"], 2)
         self.assertEqual(response.context["new"], 1)
         self.assertEqual(response.context["added_distractors"], [("nouveau", "English")])
-        self.assertEqual(response.context["distractors_edited"], 1)
+        self.assertEqual(response.context["distractor_edit_count"], 1)
         self.assertEqual(response.context["total_edits"], 3)
         self.assertEqual(response.context["to_be_deleted"], 1)
         self.assertEqual(response.context["distractors_to_be_deleted"], [deleted])
