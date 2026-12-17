@@ -1,5 +1,8 @@
 from django import forms
 
+from crispy_forms.helper import FormHelper
+from crispy_forms.layout import Layout, Field
+
 from frendj.models import Distractor, Module, Phrase, Translation
 
 
@@ -75,12 +78,33 @@ class UpdateTranslationForm(forms.ModelForm):
         self.fields['phrase'].label = "Option to reassign translation to another phrase "
 
 
-class CsvForm(forms.Form):
+class CsvSubmitForm(forms.Form):
     widgets = {'any_field': forms.HiddenInput(),}
 
 
-class CsvSwitchForm(forms.Form):
+class PhraseTestForm(forms.Form):
     delete_missing = forms.BooleanField(
         required=False,
-        label="Delete objects from data not present in the import CSV"
+        label="Delete phrases and modules whose IDs are not listed in the import CSV",
+        widget=forms.CheckboxInput(attrs={"class": "larger-checkbox"}),
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.helper = FormHelper()
+        self.helper.form_tag = False
+        self.helper.form_method = "post"
+
+
+class DistractorTestForm(forms.Form):
+    delete_missing = forms.BooleanField(
+        required=False,
+        label="Delete distractors whose IDs are not listed in the import CSV",
+        widget=forms.CheckboxInput(attrs={"class": "larger-checkbox"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.helper = FormHelper()
+        self.helper.form_tag = False
+        self.helper.form_method = "post"

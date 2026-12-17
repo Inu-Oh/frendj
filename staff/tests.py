@@ -461,7 +461,7 @@ class DistractorCsvTestViewTests(TestCase):
         Profile.objects.create(user=user, name="Admin")
         self.client.force_login(user)
 
-    def post_csv(self, csv_content):
+    def post_csv(self, csv_content, delete_missing=False):
         temp_dir = TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
         csv_path = Path(temp_dir.name) / "distractors.csv"
@@ -469,7 +469,8 @@ class DistractorCsvTestViewTests(TestCase):
         patcher = patch("staff.views.DISTRACTOR_CSV_PATH", str(csv_path))
         patcher.start()
         self.addCleanup(patcher.stop)
-        return self.client.post(reverse("staff:distractor_csv_test"))
+        data = {"delete_missing": "on"} if delete_missing else {}
+        return self.client.post(reverse("staff:distractor_csv_test"), data)
 
     def test_get_renders_the_test_form(self):
         response = self.client.get(reverse("staff:distractor_csv_test"))
@@ -488,6 +489,23 @@ class DistractorCsvTestViewTests(TestCase):
             response,
             reverse("staff:distractor_import"),
             fetch_redirect_response=False,
+        )
+        self.assertIs(
+            self.client.session["distractor_csv_delete_missing"],
+            False,
+        )
+
+    def test_post_preserves_selected_delete_missing_option(self):
+        response = self.post_csv(
+            "distractor_id,language,core_vocab,word\n"
+            ",English,FALSE,bonjour\n",
+            delete_missing=True,
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIs(
+            self.client.session["distractor_csv_delete_missing"],
+            True,
         )
 
     def test_post_reports_malformed_row(self):
@@ -911,7 +929,43 @@ class DistractorCsvImportViewTests(TestCase):
         Profile.objects.create(user=user, name="Admin")
         self.client.force_login(user)
 
+    def set_delete_missing(self, delete_missing):
+        session = self.client.session
+        session["distractor_csv_delete_missing"] = delete_missing
+        session.save()
+
+    def test_get_redirects_to_test_when_delete_choice_is_missing(self):
+        response = self.client.get(reverse("staff:distractor_import"))
+
+        self.assertRedirects(
+            response,
+            reverse("staff:distractor_csv_test"),
+            fetch_redirect_response=False,
+        )
+        messages_text = " ".join(
+            str(message) for message in get_messages(response.wsgi_request)
+        )
+        self.assertIn("Run the distractor CSV test", messages_text)
+
+    def test_post_does_not_update_when_delete_choice_is_missing(self):
+        distractor = Distractor.objects.create(
+            language="English",
+            core_vocab=False,
+            word="original",
+        )
+
+        response = self.client.post(reverse("staff:distractor_import"))
+
+        distractor.refresh_from_db()
+        self.assertEqual(distractor.word, "original")
+        self.assertRedirects(
+            response,
+            reverse("staff:distractor_csv_test"),
+            fetch_redirect_response=False,
+        )
+
     def test_validation_error_shows_notice_before_redirecting_to_test(self):
+        self.set_delete_missing(True)
         with TemporaryDirectory() as temp_dir:
             csv_path = Path(temp_dir) / "distractors.csv"
             csv_path.write_text(
@@ -933,6 +987,7 @@ class DistractorCsvImportViewTests(TestCase):
         )
 
     def test_get_summarizes_added_edited_and_deleted_distractors(self):
+        self.set_delete_missing(True)
         edited = Distractor.objects.create(
             language="English",
             core_vocab=False,
@@ -967,7 +1022,30 @@ class DistractorCsvImportViewTests(TestCase):
         self.assertContains(response, "The following 1 distractors will be edited")
         self.assertContains(response, "Total changes that will be made: 3")
 
+    def test_get_preview_does_not_list_missing_distractors_when_delete_is_unchecked(self):
+        self.set_delete_missing(False)
+        Distractor.objects.create(
+            language="French",
+            core_vocab=False,
+            word="obsolete",
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "distractors.csv"
+            csv_path.write_text(
+                "distractor_id,language,core_vocab,word\n"
+                ",English,FALSE,nouveau\n",
+                encoding="utf-8",
+            )
+            with patch("staff.views.DISTRACTOR_CSV_PATH", str(csv_path)):
+                response = self.client.get(reverse("staff:distractor_import"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["to_be_deleted"], 0)
+        self.assertEqual(response.context["distractors_to_be_deleted"], [])
+
     def test_get_shows_redirect_notice_for_empty_or_invalid_csv(self):
+        self.set_delete_missing(False)
         for csv_content in ("", "distractor_id,language,core_vocab,word\n,French,FALSE,bonjour!\n"):
             with self.subTest(csv_content=csv_content), TemporaryDirectory() as temp_dir:
                 csv_path = Path(temp_dir) / "distractors.csv"
@@ -983,6 +1061,7 @@ class DistractorCsvImportViewTests(TestCase):
                 self.assertContains(response, "One or more errors were encountered")
 
     def test_post_rolls_back_updates_when_a_later_mutation_fails(self):
+        self.set_delete_missing(True)
         distractor = Distractor.objects.create(
             language="English",
             core_vocab=False,
@@ -1013,6 +1092,7 @@ class DistractorCsvImportViewTests(TestCase):
         self.assertEqual(distractor.word, "original")
 
     def test_post_reports_committed_database_when_export_fails(self):
+        self.set_delete_missing(False)
         distractor = Distractor.objects.create(
             language="English",
             core_vocab=False,
@@ -1055,6 +1135,7 @@ class DistractorCsvImportViewTests(TestCase):
         self.assertEqual(remaining_temp_files, [])
 
     def test_post_creates_updates_and_deletes_distractors(self):
+        self.set_delete_missing(True)
         updated = Distractor.objects.create(
             language="English",
             core_vocab=False,
@@ -1096,7 +1177,40 @@ class DistractorCsvImportViewTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
 
+    def test_post_keeps_missing_distractors_when_delete_is_unchecked(self):
+        self.set_delete_missing(False)
+        missing = Distractor.objects.create(
+            language="French",
+            core_vocab=False,
+            word="obsolete",
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "distractors.csv"
+            csv_path.write_text(
+                "distractor_id,language,core_vocab,word\n"
+                ",English,FALSE,nouveau\n",
+                encoding="utf-8",
+            )
+
+            with (
+                patch("staff.views.DISTRACTOR_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", temp_dir),
+            ):
+                response = self.client.post(reverse("staff:distractor_import"))
+
+        self.assertTrue(Distractor.objects.filter(pk=missing.pk).exists())
+        self.assertTrue(
+            Distractor.objects.filter(
+                language="English",
+                word="nouveau",
+                core_vocab=False,
+            ).exists()
+        )
+        self.assertEqual(response.status_code, 302)
+
     def test_post_rejects_duplicate_final_distractor_keys(self):
+        self.set_delete_missing(False)
         first = Distractor.objects.create(
             language="English",
             core_vocab=False,
@@ -1130,6 +1244,7 @@ class DistractorCsvImportViewTests(TestCase):
         )
 
     def test_post_allows_new_row_replacing_an_absent_database_key(self):
+        self.set_delete_missing(True)
         replaced = Distractor.objects.create(
             language="French",
             core_vocab=False,
@@ -1160,7 +1275,47 @@ class DistractorCsvImportViewTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
 
+    def test_post_reports_key_conflict_when_delete_is_unchecked(self):
+        self.set_delete_missing(False)
+        existing = Distractor.objects.create(
+            language="French",
+            core_vocab=False,
+            word="bonjour",
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            csv_path = Path(temp_dir) / "distractors.csv"
+            csv_path.write_text(
+                "distractor_id,language,core_vocab,word\n"
+                ",French,FALSE,bonjour\n",
+                encoding="utf-8",
+            )
+
+            with patch("staff.views.DISTRACTOR_CSV_PATH", str(csv_path)):
+                response = self.client.post(reverse("staff:distractor_import"))
+
+        existing.refresh_from_db()
+        self.assertEqual(existing.word, "bonjour")
+        self.assertEqual(
+            Distractor.objects.filter(
+                language="French",
+                word="bonjour",
+                core_vocab=False,
+            ).count(),
+            1,
+        )
+        self.assertRedirects(
+            response,
+            reverse("staff:distractor_csv_test"),
+            fetch_redirect_response=False,
+        )
+        messages_text = " ".join(
+            str(message) for message in get_messages(response.wsgi_request)
+        )
+        self.assertIn("database data conflicts", messages_text)
+
     def test_post_redirects_to_test_when_database_integrity_conflicts(self):
+        self.set_delete_missing(False)
         distractor = Distractor.objects.create(
             language="English",
             core_vocab=False,

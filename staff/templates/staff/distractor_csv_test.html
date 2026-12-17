@@ -37,7 +37,10 @@
         <div class="app-panel app-panel-content my-3">
             <div class="row p-3">
                 <div class="col-6">
-                    <h5>Test CSV data for mass distractor update</h5>
+                    <h5 class="pb-2">Test CSV data for mass distractor update</h5>
+                    <p class="w-100 text-primary fw-bolder">
+                        Attention: Marking the checkbox will set this form to delete
+                        any distractors whose ID's are not in the import CSV.</p>
                     <p class="w-100 text-danger fw-bolder">
                         Warning: This tool edits content en masse.
                         These steps may corrupt the database if not done correctly.
@@ -45,12 +48,11 @@
                         the update.</p>
                 </div>
                 <div class="col-6">
-                    <h5>Run test to check for CSV errors</h5>
+                    <h5 class="fs-3 pb-2">Run test to check for CSV errors</h5>
                     {% load crispy_forms_tags %}
-                    <form action="" method="post" enctype="multipart/form-data"
-                        class="csv-processing-form">
+                    <form action="" method="post" enctype="multipart/form-data" class="csv-processing-form">
                         {% csrf_token %}
-                        {{ test_form|crispy }}
+                        {% crispy test_form %}
                         <input type="submit" value="Submit"
                             class="btn auth-button auth-primary m-2">
                         <input type="submit" value="Cancel &nbsp;&raquo;&nbsp; return to menu"

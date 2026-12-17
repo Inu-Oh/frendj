@@ -29,11 +29,14 @@ from .forms import (
     CreateTranslationForm,
     UpdatePhraseForm,
     UpdateTranslationForm,
-    CsvForm
+    CsvSubmitForm,
+    # PhraseTestForm,
+    DistractorTestForm,
 )
 
 PHRASE_CSV_PATH = 'import_data.csv'
 DISTRACTOR_CSV_PATH = 'import_distractors.csv'
+DISTRACTOR_DELETE_MISSING_SESSION_KEY = 'distractor_csv_delete_missing'
 ALLOWED_DISTRACTOR = compile(r"(?=.*[^\W\d_])(?:[^\W\d_]|['-])+")
 ALLOWED_PHRASE = compile(r"(?=.*[^\W\d_])(?:[^\W\d_]|[\d]|[^\w\d_])+", UNICODE)
 
@@ -246,7 +249,7 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         'frendj.change_phrase',
         'frendj.change_translation',
     ]
-    form_class = CsvForm
+    form_class = CsvSubmitForm
     template_name = 'staff/phrase_csv_test.html'
 
     def get_context_data(self, **kwargs):
@@ -555,7 +558,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         'frendj.change_phrase',
         'frendj.change_translation',
     ]
-    form_class = CsvForm
+    form_class = CsvSubmitForm
     template_name = 'staff/phrase_import.html'
 
     @staticmethod
@@ -752,7 +755,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
 
     def post(self, request):
         profile = get_profile(request)
-        update_form = CsvForm(request.POST)
+        update_form = CsvSubmitForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
             context = {
@@ -1007,7 +1010,7 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         'frendj.add_distractor',
         'frendj.change_distractor',
     ]
-    form_class = CsvForm
+    form_class = DistractorTestForm
     template_name = 'staff/distractor_csv_test.html'
 
     def get_context_data(self, **kwargs):
@@ -1018,7 +1021,8 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
 
     def post(self, request):
         profile = get_profile(request)
-        test_form = CsvForm(request.POST)
+        request.session.pop(DISTRACTOR_DELETE_MISSING_SESSION_KEY, None)
+        test_form = self.form_class(request.POST, request.FILES)
 
         if not test_form.is_valid():
             context = self.get_context_data(test_form=test_form)
@@ -1207,6 +1211,9 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
             return render(request, self.template_name, context)
 
         # If check finds no errors redirect to distractor update page
+        request.session[DISTRACTOR_DELETE_MISSING_SESSION_KEY] = (
+            test_form.cleaned_data['delete_missing']
+        )
         return redirect(reverse_lazy('staff:distractor_import'))
 
 
@@ -1220,7 +1227,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         'frendj.add_distractor',
         'frendj.change_distractor',
     ]
-    form_class = CsvForm
+    form_class = CsvSubmitForm
     template_name = 'staff/distractor_import.html'
 
     # Try to create from CSV file a list of dictionaries to verify SQL data
@@ -1289,7 +1296,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         return error
 
     # Compare CSV data with database content and build template preview values
-    def build_import_preview(self, data_list, distractors):
+    def build_import_preview(self, data_list, distractors, delete_missing):
         distractor_by_id = {d.pk: d for d in distractors}
         changed = []
         distractor_edit_count = 0
@@ -1318,11 +1325,12 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                 if distractor_to_be_edited:
                     distractor_edit_count += 1
 
-        # Count and track the disractors that will be deleted from the database
+        # Count and track the disractors that will be deleted from the database if test form was set to delete them
         distractors_to_be_deleted = []
-        for distractor in distractors:
-            if distractor.pk not in csv_ids:
-                distractors_to_be_deleted.append(distractor)
+        if delete_missing:
+            for distractor in distractors:
+                if distractor.pk not in csv_ids:
+                    distractors_to_be_deleted.append(distractor)
         to_be_deleted_count = len(distractors_to_be_deleted)
 
         return {
@@ -1337,6 +1345,13 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         }
 
     def get(self, request):
+        delete_missing = request.session.get(DISTRACTOR_DELETE_MISSING_SESSION_KEY)
+        if delete_missing is None:
+            messages.error(
+                request,
+                "Run the distractor CSV test before proceeding with the update.",
+            )
+            return redirect(reverse_lazy('staff:distractor_csv_test'))
         # Check that distractor IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
         if error or not data_list:
@@ -1346,7 +1361,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         if self.check_csv_for_errors(data_list, distractors, False):
             return render(request, 'staff/distractor_error_redirect.html')
 
-        preview = self.build_import_preview(data_list, distractors)
+        preview = self.build_import_preview(data_list, distractors, delete_missing)
         context = self.get_context_data(preview=preview)
 
         return render(request, self.template_name, context)
@@ -1360,12 +1375,22 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         return context
 
     def post(self, request):
-        profile = get_profile(request)
-        update_form = CsvForm(request.POST)
+        delete_missing = request.session.pop(
+            DISTRACTOR_DELETE_MISSING_SESSION_KEY,
+            None,
+        )
+        if delete_missing is None:
+            messages.error(
+                request,
+                "Run the distractor CSV test before proceeding with the update.",
+            )
+            return redirect(reverse_lazy('staff:distractor_csv_test'))
+
+        update_form = self.form_class(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'message': message,
             }
             return render(request, self.template_name, context)
@@ -1388,16 +1413,17 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                 if error or not data_list:
                     return render(request, 'staff/distractor_error_redirect.html')
 
-                # Delete distractors with IDs missing from database before adding and editing
-                stored_distractor_ids = list(distractors.values_list('pk', flat=True))
-                csv_distractor_ids = {
-                    int(item['id']) for item in data_list if item.get('id') is not None
-                }
-                missing_ids = [
-                    id_ for id_ in stored_distractor_ids
-                    if id_ not in csv_distractor_ids
-                ]
-                Distractor.objects.filter(id__in=missing_ids).delete()
+                # Delete distractors with IDs missing from database before adding and editing if test form was set to delete
+                if delete_missing:
+                    stored_distractor_ids = list(distractors.values_list('pk', flat=True))
+                    csv_distractor_ids = {
+                        int(item['id']) for item in data_list if item.get('id') is not None
+                    }
+                    missing_ids = [
+                        id_ for id_ in stored_distractor_ids
+                        if id_ not in csv_distractor_ids
+                    ]
+                    Distractor.objects.filter(id__in=missing_ids).delete()
 
                 # Compare new CSV data to database stored data and update the database
                 row = 1
