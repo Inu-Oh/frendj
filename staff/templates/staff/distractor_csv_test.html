@@ -53,8 +53,7 @@
                     <form action="" method="post" enctype="multipart/form-data" class="csv-processing-form">
                         {% csrf_token %}
                         {% crispy test_form %}
-                        <input type="submit" value="Submit"
-                            class="btn auth-button auth-primary m-2">
+                        <input type="submit" value="Submit" class="btn auth-button auth-primary m-2">
                         <input type="submit" value="Cancel &nbsp;&raquo;&nbsp; return to menu"
                             class="btn auth-button auth-danger m-2"
                             onclick="window.location.href='{% url 'staff:manage_content' %}';return false;">

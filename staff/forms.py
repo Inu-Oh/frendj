@@ -85,7 +85,10 @@ class CsvSubmitForm(forms.Form):
 class PhraseTestForm(forms.Form):
     delete_missing = forms.BooleanField(
         required=False,
-        label="Delete phrases and modules whose IDs are not listed in the import CSV",
+        label=(
+            "Delete phrases whose IDs are not listed in the import CSV and "
+            "modules not referenced by any CSV row"
+        ),
         widget=forms.CheckboxInput(attrs={"class": "larger-checkbox"}),
     )
 

@@ -268,7 +268,7 @@ class PhraseCsvTestViewTests(TestCase):
         Profile.objects.create(user=user, name="Admin")
         self.client.force_login(user)
 
-    def post_csv(self, csv_content):
+    def post_csv(self, csv_content, delete_missing=False):
         temp_dir = TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
         csv_path = Path(temp_dir.name) / "phrases.csv"
@@ -276,7 +276,8 @@ class PhraseCsvTestViewTests(TestCase):
         patcher = patch("staff.views.PHRASE_CSV_PATH", str(csv_path))
         patcher.start()
         self.addCleanup(patcher.stop)
-        return self.client.post(reverse("staff:phrase_csv_test"))
+        data = {"delete_missing": "on"} if delete_missing else {}
+        return self.client.post(reverse("staff:phrase_csv_test"), data)
 
     def post_rows(self, *rows):
         csv_file = StringIO()
@@ -314,8 +315,29 @@ class PhraseCsvTestViewTests(TestCase):
             reverse("staff:phrase_import"),
             fetch_redirect_response=False,
         )
+        self.assertIs(
+            self.client.session["phrase_csv_delete_missing"],
+            False,
+        )
+
+    def test_post_preserves_selected_delete_missing_option(self):
+        response = self.post_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            ',Basics,bonjour,English,"[""hello""]"\n',
+            delete_missing=True,
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIs(
+            self.client.session["phrase_csv_delete_missing"],
+            True,
+        )
 
     def test_post_reports_malformed_row(self):
+        session = self.client.session
+        session["phrase_csv_delete_missing"] = True
+        session.save()
+
         response = self.post_csv(
             "phrase_id,module_name,phrase,phrase_lang,translations\n"
             ",Basics,bonjour,English\n"
@@ -324,6 +346,7 @@ class PhraseCsvTestViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "There was an error reading row 2")
         self.assertEqual(response.context["error_sections"][0]["title"], "CSV file")
+        self.assertNotIn("phrase_csv_delete_missing", self.client.session)
 
     def test_post_accepts_blank_id_for_new_phrase(self):
         response = self.post_csv(
@@ -559,12 +582,49 @@ class PhraseCsvImportViewTests(TestCase):
         Profile.objects.create(user=self.user, name="Admin")
         self.client.force_login(self.user)
 
-    def get_csv(self, csv_content):
+    def set_delete_missing(self, delete_missing):
+        session = self.client.session
+        session["phrase_csv_delete_missing"] = delete_missing
+        session.save()
+
+    def get_csv(self, csv_content, delete_missing=True):
+        self.set_delete_missing(delete_missing)
         with TemporaryDirectory() as temp_dir:
             csv_path = Path(temp_dir) / "phrases.csv"
             csv_path.write_text(csv_content, encoding="utf-8")
             with patch("staff.views.PHRASE_CSV_PATH", str(csv_path)):
                 return self.client.get(reverse("staff:phrase_import"))
+
+    def test_get_redirects_to_test_when_delete_choice_is_missing(self):
+        response = self.client.get(reverse("staff:phrase_import"))
+
+        self.assertRedirects(
+            response,
+            reverse("staff:phrase_csv_test"),
+            fetch_redirect_response=False,
+        )
+        messages_text = " ".join(
+            str(message) for message in get_messages(response.wsgi_request)
+        )
+        self.assertIn("Run the phrase CSV test", messages_text)
+
+    def test_post_does_not_update_when_delete_choice_is_missing(self):
+        module = Module.objects.create(name="Basics")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+
+        response = self.client.post(reverse("staff:phrase_import"))
+
+        phrase.refresh_from_db()
+        self.assertEqual(phrase.phrase, "bonjour")
+        self.assertRedirects(
+            response,
+            reverse("staff:phrase_csv_test"),
+            fetch_redirect_response=False,
+        )
 
     def test_get_summarizes_added_edited_and_deleted_phrases(self):
         module = Module.objects.create(name="Basics")
@@ -626,6 +686,35 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertEqual(response.context["deleted_modules_count"], 1)
         self.assertContains(response, "The following 1 modules will be deleted")
         self.assertContains(response, "Obsolete")
+
+    def test_get_preview_shows_when_missing_content_will_be_retained(self):
+        module = Module.objects.create(name="Basics")
+        omitted_module = Module.objects.create(name="Obsolete")
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        omitted_phrase = Phrase.objects.create(
+            language="French",
+            phrase="obsolete",
+            module=omitted_module,
+        )
+
+        response = self.get_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},Basics,bonjour,French,"[""hello""]"\n',
+            delete_missing=False,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["delete_missing"])
+        self.assertEqual(response.context["deleted_phrase_count"], 0)
+        self.assertEqual(response.context["deleted_modules_count"], 0)
+        self.assertEqual(response.context["phrases_to_be_deleted"], [])
+        self.assertEqual(response.context["modules_to_be_deleted"], [])
+        self.assertContains(response, "Deletion disabled")
+        self.assertContains(response, "will be retained")
 
     def test_get_preserves_phrase_case_and_ignores_module_case_only_differences(self):
         module = Module.objects.create(name="Basics")
@@ -708,6 +797,7 @@ class PhraseCsvImportViewTests(TestCase):
                 )
 
     def test_post_redirects_with_visible_integrity_error_message(self):
+        self.set_delete_missing(True)
         module = Module.objects.create(name="Basics")
         phrase = Phrase.objects.create(
             language="French",
@@ -752,6 +842,7 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
     def test_post_creates_updates_deletes_and_exports_phrase_rows(self):
+        self.set_delete_missing(True)
         module = Module.objects.create(name="Basics")
         updated = Phrase.objects.create(
             language="French",
@@ -839,7 +930,64 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertContains(response, "Phrases deleted: 1")
         self.assertContains(response, "alert-success")
 
+    def test_post_keeps_omitted_phrases_modules_and_related_content_when_unchecked(self):
+        self.set_delete_missing(False)
+        module = Module.objects.create(name="Basics")
+        omitted_module = Module.objects.create(name="Oldmodule")
+        included_phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        omitted_phrase = Phrase.objects.create(
+            language="French",
+            phrase="obsolete",
+            module=omitted_module,
+        )
+        omitted_translation = Translation.objects.create(
+            language="English",
+            translation="outdated",
+            phrase=omitted_phrase,
+        )
+        omitted_strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=omitted_phrase,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=included_phrase,
+        )
+        csv_content = (
+            "phrase_id,module_name,phrase,phrase_lang,translations\n"
+            f'{included_phrase.pk},Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+            csv_path = Path(csv_dir) / "phrases.csv"
+            csv_path.write_text(csv_content, encoding="utf-8")
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", export_dir),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+
+        self.assertTrue(Phrase.objects.filter(pk=omitted_phrase.pk).exists())
+        self.assertTrue(Module.objects.filter(pk=omitted_module.pk).exists())
+        self.assertTrue(
+            Translation.objects.filter(pk=omitted_translation.pk).exists()
+        )
+        self.assertTrue(
+            UserPhraseStrength.objects.filter(pk=omitted_strength.pk).exists()
+        )
+        self.assertContains(response, "Phrases deleted: 0")
+        self.assertContains(response, "Phrase progress trackers deleted: 0")
+
     def test_post_updates_translation_language_when_phrase_language_changes(self):
+        self.set_delete_missing(False)
         module = Module.objects.create(name="Basics")
         phrase = Phrase.objects.create(
             language="French",
@@ -892,6 +1040,7 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertIn("alert-success", html)
 
     def test_post_redirects_with_visible_export_error_message(self):
+        self.set_delete_missing(False)
         with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
             csv_path = Path(csv_dir) / "phrases.csv"
             csv_path.write_text(

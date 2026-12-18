@@ -30,11 +30,12 @@ from .forms import (
     UpdatePhraseForm,
     UpdateTranslationForm,
     CsvSubmitForm,
-    # PhraseTestForm,
+    PhraseTestForm,
     DistractorTestForm,
 )
 
 PHRASE_CSV_PATH = 'import_data.csv'
+PHRASE_DELETE_MISSING_SESSION_KEY = 'phrase_csv_delete_missing'
 DISTRACTOR_CSV_PATH = 'import_distractors.csv'
 DISTRACTOR_DELETE_MISSING_SESSION_KEY = 'distractor_csv_delete_missing'
 ALLOWED_DISTRACTOR = compile(r"(?=.*[^\W\d_])(?:[^\W\d_]|['-])+")
@@ -249,7 +250,7 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         'frendj.change_phrase',
         'frendj.change_translation',
     ]
-    form_class = CsvSubmitForm
+    form_class = PhraseTestForm
     template_name = 'staff/phrase_csv_test.html'
 
     def get_context_data(self, **kwargs):
@@ -259,8 +260,8 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         return context
 
     def post(self, request):
-        profile = get_profile(request)
-        test_form = self.form_class(request.POST)
+        request.session.pop(PHRASE_DELETE_MISSING_SESSION_KEY, None)
+        test_form = self.form_class(request.POST, request.FILES)
 
         if not test_form.is_valid():
             context = self.get_context_data(test_form=test_form)
@@ -298,7 +299,7 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         # With critical error reading CSV redirect to show error message
         if csv_errors:
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'test_form': test_form,
                 'error_sections': [
                     {'title': "CSV file", 'messages': csv_errors}
@@ -535,13 +536,16 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         # If there are any error messages redirect back to same page to give feedback
         if error_sections:
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'test_form': test_form,
                 'error_sections': error_sections,
             }
             return render(request, self.template_name, context)
 
-        # If check finds no errors redirect to update DB page
+        # If check finds no errors redirect to update DB page with delete_missing key/value in session
+        request.session[PHRASE_DELETE_MISSING_SESSION_KEY] = (
+            test_form.cleaned_data['delete_missing']
+        )
         return redirect(reverse_lazy('staff:phrase_import'))
 
 class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequiredMixin, TemplateView):
@@ -651,7 +655,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         return error
 
     # Compare CSV data with database content and get stats
-    def build_import_preview(self, data_list, phrases):
+    def build_import_preview(self, data_list, phrases, delete_missing):
         csv_phrase_ids = {
             item['phrase_id']
             for item in data_list
@@ -711,12 +715,16 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                     phrases_edited += 1
 
         # Count and track the phrases and modules that will be deleted from the database
-        phrases_to_be_deleted = [p for p in phrases if p.pk not in csv_phrase_ids]
-        stored_modules = list(Module.objects.values_list('name', flat=True))
-        csv_modules = {item['module_name'].casefold() for item in data_list}
-        modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
+        if delete_missing:
+            phrases_to_be_deleted = [p for p in phrases if p.pk not in csv_phrase_ids]
+            stored_modules = list(Module.objects.values_list('name', flat=True))
+            csv_modules = {item['module_name'].casefold() for item in data_list}
+            modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
+        else:
+            modules_to_be_deleted = phrases_to_be_deleted = []
 
         return {
+            'delete_missing': delete_missing,
             'stored_phrase_count': len(phrases),
             'new_phrase_count': len(new),
             'added_phrases': new,
@@ -730,9 +738,16 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         }
 
     def get(self, request):
+        delete_missing = request.session.get(PHRASE_DELETE_MISSING_SESSION_KEY)
+        if delete_missing is None:
+            messages.error(
+                request,
+                "Run the phrase CSV test before proceeding with the update.",
+            )
+            return redirect(reverse_lazy('staff:phrase_csv_test'))
+
         # Check that phrase IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(PHRASE_CSV_PATH)
-
         if error or not data_list:
             return render(request, 'staff/phrase_error_redirect.html')
 
@@ -740,7 +755,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         if self.check_csv_for_errors(data_list, phrases, error):
             return render(request, 'staff/phrase_error_redirect.html')
 
-        preview = self.build_import_preview(data_list, phrases)
+        preview = self.build_import_preview(data_list, phrases, delete_missing)
         context = self.get_context_data(preview=preview)
 
         return render(request, self.template_name, context)
@@ -754,12 +769,22 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         return context
 
     def post(self, request):
-        profile = get_profile(request)
+        delete_missing = request.session.pop(
+            PHRASE_DELETE_MISSING_SESSION_KEY,
+            None,
+        )
+        if delete_missing is None:
+            messages.error(
+                request,
+                "Run the phrase CSV test before proceeding with the update.",
+            )
+            return redirect(reverse_lazy('staff:phrase_csv_test'))
+
         update_form = CsvSubmitForm(request.POST)
         if not update_form.is_valid():
             message = "Your request couldn't complete. Please try again. If error persists, contact the support team."
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'message': message,
             }
             return render(request, self.template_name, context)
@@ -786,8 +811,6 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 if error or not data_list:
                     return render(request, 'staff/phrase_error_redirect.html')
 
-                # Delete phrases with IDs missing from database before adding and editing
-                # User phrase strength objects and translations are set to on_delete cascade with Phrase
                 stored_phrase_ids = list(phrases.values_list('pk', flat=True))
                 csv_phrase_ids = {
                     item['phrase_id'] for item in data_list if item['phrase_id'] is not None
@@ -796,24 +819,32 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 translations = list(
                     Translation.objects.select_for_update()
                     .filter(phrase_id__in=csv_phrase_ids)
-                )
-                _, deleted_by_model = Phrase.objects.filter(id__in=missing_ids).delete()
-                deleted_phrases = deleted_by_model.get(Phrase._meta.label, 0)
-                deleted_translations = deleted_by_model.get(Translation._meta.label, 0)
-                deleted_strength_objs = deleted_by_model.get(UserPhraseStrength._meta.label, 0)
-
-                # Delete modules no longer listed in the CSV before adding and editing
+                    )
                 stored_modules = list(Module.objects.select_for_update())
                 csv_module_names = {
                     item['module_name'].casefold() for item in data_list
                 }
-                deleted_modules = [
-                    module for module in stored_modules
-                    if module.name.casefold() not in csv_module_names
-                ]
-                for module in deleted_modules:
-                    module.delete()
-                deleted_modules_count = len(deleted_modules)
+
+                # Delete phrases with IDs missing from database before adding and editing
+                # User phrase strength objects and translations are set to on_delete cascade with Phrase
+                if delete_missing:
+                    _, deleted_by_model = Phrase.objects.filter(id__in=missing_ids).delete()
+                    deleted_phrases = deleted_by_model.get(Phrase._meta.label, 0)
+                    deleted_translations = deleted_by_model.get(Translation._meta.label, 0)
+                    deleted_strength_objs = deleted_by_model.get(UserPhraseStrength._meta.label, 0)
+
+                    # Delete modules no longer listed in the CSV before adding and editing
+                    deleted_modules = [
+                        module for module in stored_modules
+                        if module.name.casefold() not in csv_module_names
+                    ]
+                    for module in deleted_modules:
+                        module.delete()
+                    deleted_modules_count = len(deleted_modules)
+                else:
+                    deleted_phrases = deleted_translations = deleted_modules_count = deleted_strength_objs = 0
+
+                # Compare new CSV data to database stored data and update the database
                 modules_by_name = {
                     module.name.casefold(): module
                     for module in stored_modules
@@ -825,7 +856,6 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                         translation.phrase_id, []
                     ).append(translation)
 
-                # Compare new CSV data to database stored data and update the database
                 for item in data_list:
                     module_name = item['module_name']
                     module_key = module_name.casefold()
@@ -1020,7 +1050,6 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         return context
 
     def post(self, request):
-        profile = get_profile(request)
         request.session.pop(DISTRACTOR_DELETE_MISSING_SESSION_KEY, None)
         test_form = self.form_class(request.POST, request.FILES)
 
@@ -1059,7 +1088,7 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         # With critical error reading CSV redirect to show error message
         if csv_errors:
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'test_form': test_form,
                 'error_sections': [
                     {'title': 'CSV file', 'messages': csv_errors},
@@ -1204,13 +1233,13 @@ class DistractorCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRe
         # If there are any error message redirect back to same page to give feedback
         if error_sections:
             context = {
-                'profile': profile,
+                'profile': get_profile(request),
                 'test_form': test_form,
                 'error_sections': error_sections,
             }
             return render(request, self.template_name, context)
 
-        # If check finds no errors redirect to distractor update page
+        # If check finds no errors redirect to distractor update page with delete_missing key/value in session
         request.session[DISTRACTOR_DELETE_MISSING_SESSION_KEY] = (
             test_form.cleaned_data['delete_missing']
         )
@@ -1334,6 +1363,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
         to_be_deleted_count = len(distractors_to_be_deleted)
 
         return {
+            'delete_missing': delete_missing,
             'stored_distractor_count': len(distractors),
             'new': len(new),
             'added_distractors': new,
@@ -1352,6 +1382,7 @@ class DistractorCsvImportView(LoginRequiredMixin, StaffRequiredMixin, Permission
                 "Run the distractor CSV test before proceeding with the update.",
             )
             return redirect(reverse_lazy('staff:distractor_csv_test'))
+        
         # Check that distractor IDs are entered correctly for updates - Set up base data to verify
         data_list, error = self.try_to_read_csv(DISTRACTOR_CSV_PATH)
         if error or not data_list:

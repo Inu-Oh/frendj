@@ -60,6 +60,17 @@
                     {% endif %}
                 </div>
                 <div class="col-6">
+                    <div class="alert {% if delete_missing %}alert-warning{% else %}alert-info{% endif %}"
+                        role="status">
+                        {% if delete_missing %}
+                            <strong>Deletion enabled:</strong>
+                            Phrases omitted from the CSV and modules not referenced by its rows
+                            will be deleted.
+                        {% else %}
+                            <strong>Deletion disabled:</strong>
+                            Phrases and modules omitted from the CSV will be retained.
+                        {% endif %}
+                    </div>
                     <p class="fs-5">New distractors: {{ new }}<br>
                         Distractors currently in the database {{ stored_distractor_count }}<br>
                         Distractors to be deleted: {{ to_be_deleted }}<br>
