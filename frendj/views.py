@@ -1,5 +1,3 @@
-from collections.abc import Iterable
-
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, OuterRef, Q, Sum, Value
@@ -11,6 +9,8 @@ from django.utils.html import format_html, format_html_join
 from django.urls import reverse_lazy
 from django.views.generic import TemplateView, View, ListView
 
+from collections import Counter
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 import html
 from random import randint, shuffle
@@ -64,21 +64,94 @@ def end_quiz(request, quiz_name: str, correct_count: int) -> HttpResponseRedirec
     return redirect(reverse_lazy('frendj:home'))
 
 
-def eval_answer(raw_answer: str, correct_translation: str) -> float:
-    """
-    Evaluates the test score for a translation entered by the user
-    in comparison to a correct translation.
-    """
-    def normalize(text: str) -> str:
-        text = unidecode(html.unescape(text)).casefold()
-        return "".join(char for char in text if char.isalnum())
+# TODO - testing different ways to evaluate user answer, this is the old function
+# def eval_answer(raw_answer: str, correct_translation: str) -> float:
+#     """Returns an order-sensitive score based on character level similarity"""
+#     def normalize(text: str) -> str:
+#         text = unidecode(html.unescape(text)).casefold()
+#         return "".join(char for char in text if char.isalnum())
 
-    answer = normalize(raw_answer)
-    reference = normalize(correct_translation)
-    matcher = SequenceMatcher(None, a=answer, b=reference)
-    score = matcher.ratio() * 100
+#     answer = normalize(raw_answer)
+#     reference = normalize(correct_translation)
+#     matcher = SequenceMatcher(None, a=answer, b=reference)
+#     score = matcher.ratio() * 100
 
-    return score
+#     return score
+
+
+#def eval_answer(raw_answer: str, correct_translation: str) -> float:
+#    """Returns an order-insensitive token F1 score from 0.0 to 100.0."""
+#    def tokens(text: str) -> list[str]:
+#        text = unidecode(html.unescape(text or "")).casefold()
+#        return [word for word in re.findall(r"\w+", text) if word.isalnum()]
+#
+#    answer, correct = tokens(raw_answer), tokens(correct_translation)
+#    if not answer or not correct:
+#        return 100.0 if answer == correct else 0.0
+#
+#    overlap = sum((Counter(answer) & Counter(correct)).values())
+#    if overlap == 0:
+#        return 0.0
+#    precision = overlap / len(answer)
+#    recall = overlap / len(correct)
+#    return round(2 * precision * recall / (precision + recall) * 100, 2)
+
+
+def eval_answer(
+        raw_answer: str,
+        correct_translation: str,
+        threshold: float = 0.8
+    ) -> float:
+    """
+    Returns an order-sensitive score b/w 0.0 and 100.0 based on word pairs, 
+    performing fuzzy comparison to allow some spelling mistakes.
+    """
+    def tokens(text: str) -> list[str]:
+        text = unidecode(html.unescape(text or "")).casefold()
+        return [word for word in re.findall(r"\w+", text) if word.isalnum()]
+
+    def bigrams(words: list[str]) -> list[tuple[str, ...]]:
+        return list(zip(words, words[1:]))
+
+    def similarity(a: tuple[str, ...], b: tuple[str, ...]) -> float:
+        return SequenceMatcher(None, " ".join(a), " ".join(b)).ratio()
+
+    def count_matches(ans_items: list, ref_items: list) -> int:
+        unused = list(ref_items)
+        matches = 0
+        for item in ans_items:
+            best_index, best_score = None, 0.0
+            for index, ref in enumerate(unused):
+                score = similarity(item, ref)
+                if score > best_score:
+                    best_index, best_score = index, score
+            if best_index is not None and best_score >= threshold:
+                matches += 1
+                del unused[best_index]
+        return matches
+
+    ans_words = tokens(raw_answer)
+    ref_words = tokens(correct_translation)
+
+    if not ans_words and not ref_words:
+        return 100.0
+    if not ans_words or not ref_words:
+        return 0.0
+
+    if len(ans_words) < 2 or len(ref_words) < 2:
+        ans_items = [(word,) for word in ans_words]
+        ref_items = [(word,) for word in ref_words]
+    else:
+        ans_items = bigrams(ans_words)
+        ref_items = bigrams(ref_words)
+
+    matches = count_matches(ans_items, ref_items)
+    if matches == 0:
+        return 0.0
+
+    precision = matches / len(ans_items)
+    recall = matches / len(ref_items)
+    return 2 * precision * recall / (precision + recall) * 100
 
 
 def feedback(
