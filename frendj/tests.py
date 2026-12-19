@@ -48,8 +48,13 @@ class EvalAnswerTests(TestCase):
             "To dois étre vraiment spécial.",
             "Tu dois être vraiment spécial.",
         )
+        score_without_accents = eval_answer(
+            "To dois etre vraiment special.",
+            "Tu dois etre vraiment special.",
+        )
 
-        self.assertAlmostEqual(score, 96.43, places=2)
+        self.assertEqual(score, 75.0)
+        self.assertEqual(score, score_without_accents)
 
 
 class HomeViewTests(TestCase):

@@ -22,6 +22,9 @@ from .models import Distractor, Module, Phrase, Translation, UserPhraseStrength
 from accounts.models import Profile
 from .forms import TestForm
 
+# Evaluation
+PENALTY_BY_LENGTH = {2: 0.33, 3: 0.26, 4: 0.19, 5: 0.07}
+
 # Scoring
 PASS_SCORE = 90
 MAX_ERRORS = 100
@@ -103,8 +106,8 @@ def eval_answer(
         threshold: float = 0.8
     ) -> float:
     """
-    Returns an order-sensitive score between 0.0 and 100.0 based on the similarity
-    of aligned word pairs, allowing some spelling mistakes.
+    Returns a score between 0.0 and 100.0 based on aligned word pairs. Misspelled
+    short words receive a larger credit penalty than misspelled long words.
     """
     def tokens(text: str) -> list[str]:
         text = unidecode(html.unescape(text or "")).casefold()
@@ -113,8 +116,20 @@ def eval_answer(
     def bigrams(words: list[str]) -> list[tuple[str, ...]]:
         return list(zip(words, words[1:]))
 
-    def similarity(a: tuple[str, ...], b: tuple[str, ...]) -> float:
-        return SequenceMatcher(None, " ".join(a), " ".join(b)).ratio()
+    def raw_similarity(a: str, b: str) -> float:
+        return SequenceMatcher(None, a, b).ratio()
+
+    def word_credit(answer_word: str, ref_word: str) -> float:
+        if answer_word == ref_word:
+            return 1.0
+        penalty = PENALTY_BY_LENGTH.get(len(ref_word), 0.0)
+        return raw_similarity(answer_word, ref_word) * (1 - penalty)
+
+    def item_scores(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[float, float]:
+        # Returns (raw similarity used for the threshold, penalized credit).
+        raw = sum(raw_similarity(x, y) for x, y in zip(a, b)) / len(a)
+        credit = sum(word_credit(x, y) for x, y in zip(a, b)) / len(a)
+        return raw, credit
 
     def count_matches(
             ans_items: list[tuple[str, ...]],
@@ -124,11 +139,11 @@ def eval_answer(
         for item in ans_items:
             current_row = [0.0]
             for index, ref in enumerate(ref_items, start=1):
-                pair_similarity = similarity(item, ref)
+                raw, credit = item_scores(item, ref)
                 matched = (
-                    previous_row[index - 1] + pair_similarity
-                    if pair_similarity >= threshold
-                    else 0
+                    previous_row[index - 1] + credit
+                    if raw >= threshold
+                    else 0.0
                 )
                 current_row.append(
                     max(previous_row[index], current_row[index - 1], matched)
