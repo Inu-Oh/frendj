@@ -103,8 +103,8 @@ def eval_answer(
         threshold: float = 0.8
     ) -> float:
     """
-    Returns an order-sensitive score b/w 0.0 and 100.0 based on word pairs, 
-    performing fuzzy comparison to allow some spelling mistakes.
+    Returns an order-sensitive score between 0.0 and 100.0 based on the similarity
+    of aligned word pairs, allowing some spelling mistakes.
     """
     def tokens(text: str) -> list[str]:
         text = unidecode(html.unescape(text or "")).casefold()
@@ -116,19 +116,25 @@ def eval_answer(
     def similarity(a: tuple[str, ...], b: tuple[str, ...]) -> float:
         return SequenceMatcher(None, " ".join(a), " ".join(b)).ratio()
 
-    def count_matches(ans_items: list, ref_items: list) -> int:
-        unused = list(ref_items)
-        matches = 0
+    def count_matches(
+            ans_items: list[tuple[str, ...]],
+            ref_items: list[tuple[str, ...]],
+        ) -> float:
+        previous_row = [0.0] * (len(ref_items) + 1)
         for item in ans_items:
-            best_index, best_score = None, 0.0
-            for index, ref in enumerate(unused):
-                score = similarity(item, ref)
-                if score > best_score:
-                    best_index, best_score = index, score
-            if best_index is not None and best_score >= threshold:
-                matches += 1
-                del unused[best_index]
-        return matches
+            current_row = [0.0]
+            for index, ref in enumerate(ref_items, start=1):
+                pair_similarity = similarity(item, ref)
+                matched = (
+                    previous_row[index - 1] + pair_similarity
+                    if pair_similarity >= threshold
+                    else 0
+                )
+                current_row.append(
+                    max(previous_row[index], current_row[index - 1], matched)
+                )
+            previous_row = current_row
+        return previous_row[-1]
 
     ans_words = tokens(raw_answer)
     ref_words = tokens(correct_translation)
@@ -145,13 +151,15 @@ def eval_answer(
         ans_items = bigrams(ans_words)
         ref_items = bigrams(ref_words)
 
-    matches = count_matches(ans_items, ref_items)
-    if matches == 0:
+    matched_similarity = count_matches(ans_items, ref_items)
+    if matched_similarity == 0:
         return 0.0
 
-    precision = matches / len(ans_items)
-    recall = matches / len(ref_items)
-    return 2 * precision * recall / (precision + recall) * 100
+    precision = matched_similarity / len(ans_items)
+    recall = matched_similarity / len(ref_items)
+    score = 2 * precision * recall / (precision + recall) * 100
+    print("Input:", raw_answer, "Correct:", correct_translation, "Score:", score)
+    return score
 
 
 def feedback(

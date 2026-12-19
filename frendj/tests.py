@@ -37,6 +37,21 @@ def assert_single_tracker_fetch(test_case, queries):
     test_case.assertEqual(len(reads), 1, reads)
 
 
+class EvalAnswerTests(TestCase):
+    def test_reordered_bigrams_receive_a_partial_score(self):
+        score = eval_answer("a b a c a", "a c a b a")
+
+        self.assertEqual(score, 50.0)
+
+    def test_spelling_mismatch_receives_partial_credit_without_accent_penalty(self):
+        score = eval_answer(
+            "To dois étre vraiment spécial.",
+            "Tu dois être vraiment spécial.",
+        )
+
+        self.assertAlmostEqual(score, 96.43, places=2)
+
+
 class HomeViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
