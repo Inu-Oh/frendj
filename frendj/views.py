@@ -67,39 +67,6 @@ def end_quiz(request, quiz_name: str, correct_count: int) -> HttpResponseRedirec
     return redirect(reverse_lazy('frendj:home'))
 
 
-# TODO - testing different ways to evaluate user answer, this is the old function
-# def eval_answer(raw_answer: str, correct_translation: str) -> float:
-#     """Returns an order-sensitive score based on character level similarity"""
-#     def normalize(text: str) -> str:
-#         text = unidecode(html.unescape(text)).casefold()
-#         return "".join(char for char in text if char.isalnum())
-
-#     answer = normalize(raw_answer)
-#     reference = normalize(correct_translation)
-#     matcher = SequenceMatcher(None, a=answer, b=reference)
-#     score = matcher.ratio() * 100
-
-#     return score
-
-
-#def eval_answer(raw_answer: str, correct_translation: str) -> float:
-#    """Returns an order-insensitive token F1 score from 0.0 to 100.0."""
-#    def tokens(text: str) -> list[str]:
-#        text = unidecode(html.unescape(text or "")).casefold()
-#        return [word for word in re.findall(r"\w+", text) if word.isalnum()]
-#
-#    answer, correct = tokens(raw_answer), tokens(correct_translation)
-#    if not answer or not correct:
-#        return 100.0 if answer == correct else 0.0
-#
-#    overlap = sum((Counter(answer) & Counter(correct)).values())
-#    if overlap == 0:
-#        return 0.0
-#    precision = overlap / len(answer)
-#    recall = overlap / len(correct)
-#    return round(2 * precision * recall / (precision + recall) * 100, 2)
-
-
 def eval_answer(
         raw_answer: str,
         correct_translation: str,
