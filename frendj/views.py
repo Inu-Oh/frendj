@@ -1,6 +1,6 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
-from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, OuterRef, Q, Sum, Value
+from django.db.models import Count, Exists, ExpressionWrapper, F, IntegerField, Max, OuterRef, Q, Sum, Value
 from django.db.models.functions import Cast, NullIf, Round
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
@@ -375,7 +375,7 @@ class GlossaryView(LoginRequiredMixin, ListView):
             .prefetch_related('phrase_translations')
             .order_by('phrase')
         )
-        self.search = self.request.GET.get("search", False)
+        self.search = self.request.GET.get('search', False)
         if self.search:
             queryset = queryset.filter(
                 Q(phrase__icontains=self.search)
@@ -400,17 +400,17 @@ class GlossaryView(LoginRequiredMixin, ListView):
         for phrase in self.object_list:
             user_strength = strength_by_phrase_id.get(phrase.id)
             phrase_data.append({
-                "phrase": phrase.phrase,
-                "id": phrase.id,
-                "language": phrase.language,
-                "module": phrase.module,
-                "module_id": phrase.module_id,
-                "translations": [
+                'phrase': phrase.phrase,
+                'id': phrase.id,
+                'language': phrase.language,
+                'module': phrase.module,
+                'module_id': phrase.module_id,
+                'translations': [
                     translation.translation
                     for translation in phrase.phrase_translations.all()
                 ],
-                "learned": user_strength.learned if user_strength else False,
-                "strength": user_strength.strength if user_strength else 0,
+                'learned': user_strength.learned if user_strength else False,
+                'strength': user_strength.strength if user_strength else 0,
             })
 
         strength_total = sum(us.strength for us in user_strengths if us.learned)
@@ -419,6 +419,10 @@ class GlossaryView(LoginRequiredMixin, ListView):
             'total': strength_total,
             'average': round(strength_total / learned_phrase_count) if learned_phrase_count > 0 else None,
         }
+        last_studied = max(
+            (us.last_tested_at for us in user_strengths if us.last_tested_at is not None),
+            default=None,
+        )
 
         context.update({
             'phrase_data': phrase_data,
@@ -427,6 +431,7 @@ class GlossaryView(LoginRequiredMixin, ListView):
             'search': self.search,
             'phrase_count': phrase_count,
             'strength_data': strength_data,
+            'last_studied': last_studied,
             'testing_view': None,
         })
         return context
@@ -437,21 +442,21 @@ class ModulesView(LoginRequiredMixin, ListView):
 
     model = Module
     template_name = 'frendj/modules.html'
-    context_object_name = "modules"
+    context_object_name = 'modules'
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        self.search = self.request.GET.get("search", "").strip()
+        self.search = self.request.GET.get('search', "").strip()
         unlearned_phrases = UserPhraseStrength.objects.filter(
             user=self.request.user,
             learned=False,
-            phrase__module_id=OuterRef("pk"),
+            phrase__module_id=OuterRef('pk'),
         )
 
         queryset = queryset.annotate(
-            phrase_count=Count("phrases_in_module", distinct=True),
+            phrase_count=Count('phrases_in_module', distinct=True),
             learned_phrase_count=Count(
-                "phrases_in_module__userphrasestrength",
+                'phrases_in_module__userphrasestrength',
                 filter=Q(
                     phrases_in_module__userphrasestrength__user=self.request.user,
                     phrases_in_module__userphrasestrength__learned=True,
@@ -460,13 +465,13 @@ class ModulesView(LoginRequiredMixin, ListView):
             ),
             progress=Cast(
                 Round(
-                    F("learned_phrase_count") * Value(100.0)
-                    / NullIf(F("phrase_count"), Value(0))
+                    F('learned_phrase_count') * Value(100.0)
+                    / NullIf(F('phrase_count'), Value(0))
                 ),
                 output_field=IntegerField(),
             ),
             total_strength=Sum(
-                "phrases_in_module__userphrasestrength__strength",
+                'phrases_in_module__userphrasestrength__strength',
                 filter=Q(
                     phrases_in_module__userphrasestrength__user=self.request.user,
                     phrases_in_module__userphrasestrength__learned=True,
@@ -474,13 +479,13 @@ class ModulesView(LoginRequiredMixin, ListView):
             ),
             strength=ExpressionWrapper(
                 Round(
-                    F("total_strength")
-                    / NullIf(F("learned_phrase_count"), Value(0)),
+                    F('total_strength')
+                    / NullIf(F('learned_phrase_count'), Value(0)),
                 ),
                 output_field=IntegerField(),
             ),
             has_unlearned_phrase=Exists(unlearned_phrases),
-        ).order_by("name")
+        ).order_by('name')
 
         if self.search:
             queryset = queryset.filter(
@@ -493,19 +498,31 @@ class ModulesView(LoginRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         profile = get_profile(self.request)
         user_phrase_data = UserPhraseStrength.objects.filter(user=self.request.user)
-        phrase_counts = user_phrase_data.aggregate(
-            unlearned=Count("pk", filter=Q(learned=False)),
-            learned=Count("pk", filter=Q(learned=True)),
+        phrase_stats = user_phrase_data.aggregate(
+            unlearned=Count('pk', filter=Q(learned=False)),
+            learned_count=Count('pk', filter=Q(learned=True)),
+            strength_total=Sum('strength', filter=Q(learned=True)),
+            last_studied=Max('last_tested_at'),
         )
-        total = phrase_counts["unlearned"] + phrase_counts["learned"]
-        progress = round((phrase_counts["learned"] * 100) / total) if total else 0
+        learned_count = phrase_stats['learned_count']
+        total = phrase_stats['unlearned'] + learned_count
+        progress = round((learned_count * 100) / total) if total else 0
+        strength_total = phrase_stats['strength_total'] or 0
+        strength_data = {
+            'learned': learned_count,
+            'total': strength_total,
+            'average': round(strength_total / learned_count) if learned_count > 0 else None,
+        }
 
         context.update({
-            "profile": profile,
-            "learned_phrase_count": phrase_counts["learned"],
-            "progress": progress,
-            "testing_view": None,
-            "search": self.search,
+            'profile': profile,
+            'learned_phrase_count': learned_count,
+            'phrase_count': total,
+            'strength_data': strength_data,
+            'last_studied': phrase_stats['last_studied'],
+            'progress': progress,
+            'testing_view': None,
+            'search': self.search,
         })
         return context
 
