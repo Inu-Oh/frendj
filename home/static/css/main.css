@@ -677,6 +677,39 @@ body {
     margin: 2.5rem auto;
 }
 
+/* Shimmer on the header and footer; the content uses its own gloss effect. */
+.modal-header,
+.modal-footer {
+    background-image: linear-gradient(
+        115deg,
+        transparent 35%,
+        rgba(255, 226, 145, 0.65) 48%,
+        rgba(255, 248, 210, 0.9) 50%,
+        rgba(255, 226, 145, 0.65) 52%,
+        transparent 65%
+    );
+    background-size: 250% 100%;
+    animation: shimmer 5s linear infinite;
+}
+
+@keyframes shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: -100% 0; }
+}
+
+.modal-section,
+.modal-btn,
+.btn-outline-dark {
+    background-color: rgba(124, 117, 150, 0.05);
+    border-color: rgba(124, 117, 150, 0.05);
+}
+
+.btn-outline-dark:hover {
+    background-color: rgba(124, 117, 150, 0.6);
+    border-color: rgba(124, 117, 150, 0.3);
+    color: rgb(255, 215, 0);
+}
+
 .progress-gradient {
     background: linear-gradient(90deg, #6f42c1, #0d6efd);
     border-radius: 999px;
@@ -686,12 +719,15 @@ body {
 .modal .modal-content {
     position: relative;
     overflow: hidden;
-    background-image: linear-gradient(135deg,
+    background-image: linear-gradient(
+        135deg,
         rgba(255, 255, 255, 0.55) 0%,
         rgba(255, 255, 255, 0) 45%,
-        rgba(255, 255, 255, 0.15) 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8),
-                0 10px 30px rgba(124, 117, 150, 0.35);
+        rgba(255, 255, 255, 0.15) 100%
+    );
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.8),
+        0 10px 30px rgba(124, 117, 150, 0.35);
 }
 
 /* Gloss: a diagonal highlight that sweeps across each modal */
@@ -699,7 +735,7 @@ body {
     content: "";
     position: absolute;
     top: 0;
-    left: -75%;
+    left: 0;
     width: 50%;
     height: 100%;
     background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.7), transparent);
@@ -715,15 +751,27 @@ body {
     position: absolute;
     inset: 0;
     background-image:
-        radial-gradient(circle, #fff 0 1.5px, transparent 2px),
-        radial-gradient(circle, #fff 0 1px, transparent 1.5px),
-        radial-gradient(circle, #fff 0 2px, transparent 2.5px);
-    background-size: 120px 120px, 80px 80px, 160px 160px;
-    background-position: 20px 30px, 60px 90px, 100px 40px;
+        radial-gradient(circle at 11% 23%, #fff 0 1.5px, transparent 2px),
+        radial-gradient(circle at 74% 15%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 38% 61%, #fff 0 2px, transparent 2.5px),
+        radial-gradient(circle at 87% 72%, #fff 0 1.5px, transparent 2px),
+        radial-gradient(circle at 23% 88%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 56% 40%, #fff 0 1.5px, transparent 2px),
+        radial-gradient(circle at 5% 52%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 46% 9%, #fff 0 2px, transparent 2.5px),
+        radial-gradient(circle at 92% 38%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 63% 83%, #fff 0 1.5px, transparent 2px),
+        radial-gradient(circle at 29% 34%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 81% 54%, #fff 0 2px, transparent 2.5px),
+        radial-gradient(circle at 16% 69%, #fff 0 1px, transparent 1.5px),
+        radial-gradient(circle at 50% 96%, #fff 0 1.5px, transparent 2px);
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
     pointer-events: none;
     z-index: 1;
     animation: sparkle-twinkle 2.5s ease-in-out infinite;
 }
+
 
 /* Keep the header, body and footer above the effects */
 .modal .modal-header,
@@ -734,8 +782,8 @@ body {
 }
 
 @keyframes gloss-sweep {
-    0%, 60% { left: -75%; }
-    100% { left: 125%; }
+    0%, 60% { transform: translateX(-150%) skewX(-20deg); }
+    100% { transform: translateX(250%) skewX(-20deg); }
 }
 
 @keyframes sparkle-twinkle {

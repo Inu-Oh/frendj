@@ -35,12 +35,12 @@
     aria-labelledby="profile-label" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
-            <div class="modal-header border-0 px-5 pt-5 pb-0">
-                <h2 class="modal-title fs-2" id="profile-label">Your profile</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-
             <div class="modal-body p-5">
+
+                <div class="d-flex justify-content-between align-items-center py-4">
+                    <h2 class="modal-title fs-2" id="profile-label">Your profile</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
 
                 <section class="mb-5">
                     <h3 class="h5 text-uppercase text-muted mb-4">Account</h3>
@@ -96,12 +96,13 @@
                     <p class="display-5 fw-bold mb-0">{{ strength_data.average|default:0 }}%</p>
                 </section>
 
+                <div class="text-end py-4">
+                    <button type="button" class="btn btn-outline-dark btn-lg modal-btn"
+                        data-bs-dismiss="modal">Close</button>
+                </div>
             </div>
 
-            <div class="modal-footer border-0 px-5 pb-5 pt-0">
-                <button type="button" class="btn btn-outline-dark btn-lg modal-btn"
-                    data-bs-dismiss="modal">Close</button>
-            </div>
+
         </div>
     </div>
 </div>
