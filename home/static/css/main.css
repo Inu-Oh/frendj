@@ -675,6 +675,15 @@ body {
     background-color: rgba(124, 117, 150, 0.5);
 }
 
+#quiz-complete-modal .modal-dialog {
+    width: calc(100% - 2rem);
+    max-width: 23.75rem;
+}
+
+#quiz-complete-modal .modal-content {
+    min-height: 28rem;
+}
+
 .modal-header, .modal-content, .modal-footer {
     background-color: rgb(255, 215, 0);
 }

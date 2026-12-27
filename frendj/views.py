@@ -51,6 +51,16 @@ def clear_session_data(request, *previous_question_data) -> None:
         request.session.pop(data_key, None)
 
 
+def set_quiz_session(request, view_name: str) -> None:
+    if request.session.get('view_name') != view_name:
+        request.session['view_name'] = view_name
+        request.session['test_count'] = RESET_TEST_COUNT
+        request.session['correct_count'] = RESET_SCORE
+    else:
+        request.session.setdefault('test_count', RESET_TEST_COUNT)
+        request.session.setdefault('correct_count', RESET_SCORE)
+
+
 def end_module(request, module: str, module_strength: int) -> HttpResponseRedirect:
     msg = f'<h5 class="pb-3">Congrats!</h5><p><b>{module}'
     msg += f'</b> module complete</p><p class="fs-4">Grade: {module_strength}%</p>'
@@ -60,6 +70,7 @@ def end_module(request, module: str, module_strength: int) -> HttpResponseRedire
 
 def end_quiz(request, quiz_name: str, correct_count: int) -> HttpResponseRedirect:
     request.session.pop('test_count', None)
+    # TODO - Revise how quiz name is passed to this function to eliminate need for conditional statements below
     if quiz_name == 'TilePractice':
         quiz_name = 'Tile Practice'
     elif quiz_name == 'TileReview':
@@ -734,11 +745,10 @@ class PracticeView(LoginRequiredMixin, TemplateView):
         # Clear session data for previously tested phrase if present
         clear_session_data(request, *self.prev_card_sess_keys)
 
-        # Store testing view in session for feedback view and initiate quiz counts
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
+        # Store view name in session for feedback and reset quiz counts on view changes
+        set_quiz_session(request, self.view_name)
+        test_count = request.session['test_count']
+        correct_count = request.session['correct_count']
 
         # End exercise after test count reaches set quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
@@ -769,10 +779,7 @@ class PracticeView(LoginRequiredMixin, TemplateView):
         return context
 
     def post(self, request, *args, **kwargs):
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        set_quiz_session(request, self.view_name)
 
         form = self.form_class(request.POST)
         if not form.is_valid():
@@ -850,6 +857,7 @@ class ReviewView(LoginRequiredMixin, TemplateView):
     form_class = TestForm
     template_name = 'frendj/review.html'
     view_name = 'frendj:review'
+    success_xp_reward = PLUS_5_XP
     prev_card_sess_keys = [
         'phrase_id', 'response_accuracy', 'feedback_html', 'xp_reward', 'matched_translation'
     ]
@@ -875,11 +883,10 @@ class ReviewView(LoginRequiredMixin, TemplateView):
         # Clear session data for previously tested phrase if present
         clear_session_data(request, *self.prev_card_sess_keys)
 
-        # Store testing view in session for feedback view and initiate quiz counts
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
+        # Store view name in session for feedback and reset quiz counts on view changes
+        set_quiz_session(request, self.view_name)
+        test_count = request.session['test_count']
+        correct_count = request.session['correct_count']
 
         # End exerice after test count reaches set quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
@@ -910,10 +917,7 @@ class ReviewView(LoginRequiredMixin, TemplateView):
         return context
 
     def post(self, request, *args, **kwargs):
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        set_quiz_session(request, self.view_name)
 
         form = self.form_class(request.POST)
         if not form.is_valid():
@@ -936,7 +940,9 @@ class ReviewView(LoginRequiredMixin, TemplateView):
             passed = best_score >= PASS_SCORE
             user_phrase_strength.record_score(best_score)
             if passed:
-                Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_5_XP)
+                Profile.objects.filter(user=request.user).update(
+                    xp=F('xp') + self.success_xp_reward
+                )
                 request.session['correct_count'] = request.session.get('correct_count', 0) + 1
             user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
@@ -946,11 +952,38 @@ class ReviewView(LoginRequiredMixin, TemplateView):
             'phrase_id': user_phrase_strength.phrase.id,
             'response_accuracy': passed,
             'feedback_html': feedback_html,
-            'xp_reward': PLUS_5_XP if passed else None,
+            'xp_reward': self.success_xp_reward if passed else None,
             'test_count': request.session.get('test_count', RESET_TEST_COUNT) + 1,
             'matched_translation': matched_translation,
         })
         return redirect(reverse_lazy('frendj:feedback'))
+
+
+class TileReviewView(ReviewView):
+    """
+    Test form. Prompts user to reorder scattered set of tiles to form
+    valid translation of phrase. It's based on ReviewView.
+    """
+
+    template_name = 'frendj/tilereview.html'
+    view_name = 'frendj:tilereview'
+    success_xp_reward = PLUS_2_XP
+
+    def get_context_data(self, user_phrase_strength=None, **kwargs):
+        if user_phrase_strength is None:
+            user_phrase_strength = self.get_next_phrase_strength()
+        context = super().get_context_data(
+            user_phrase_strength=user_phrase_strength,
+            **kwargs,
+        )
+        if user_phrase_strength is not None:
+            translation = user_phrase_strength.phrase.phrase_translations.first()
+            translation_words = re.findall(r"\b[\w']+\b", translation.translation)
+            distractors = get_distractors(translation.language)
+            word_bank = translation_words + distractors
+            shuffle(word_bank)
+            context['word_bank'] = word_bank
+        return context
 
 
 class AccentView(LoginRequiredMixin, TemplateView):
@@ -1010,11 +1043,10 @@ class AccentView(LoginRequiredMixin, TemplateView):
         # Clear session data for previously tested phrase if present
         clear_session_data(request, *self.prev_card_sess_keys)
 
-        # Store testing view in session for feedback view and initiate quiz counts
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        test_count = request.session.setdefault('test_count', RESET_TEST_COUNT)
-        correct_count = request.session.setdefault('correct_count', RESET_SCORE)
+        # Store view name in session for feedback and reset quiz counts on view changes
+        set_quiz_session(request, self.view_name)
+        test_count = request.session['test_count']
+        correct_count = request.session['correct_count']
 
         # Select and save phrase data to context and session for access in POST
         self.get_next_phrase_strength()
@@ -1049,10 +1081,7 @@ class AccentView(LoginRequiredMixin, TemplateView):
         return context
     
     def post(self, request):
-        if request.session.get('view_name') != self.view_name:
-            request.session['view_name'] = self.view_name
-        request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
+        set_quiz_session(request, self.view_name)
 
         form = self.form_class(request.POST)
         if not form.is_valid():
@@ -1134,6 +1163,7 @@ class FeedbackView(LoginRequiredMixin, TemplateView):
     quiz_views = {
         'frendj:practice',
         'frendj:tilepractice',
+        'frendj:tilereview',
         'frendj:review',
         'frendj:accent',
     }

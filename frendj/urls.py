@@ -27,6 +27,9 @@ urlpatterns = [
     # Review phrases not seen for the longest time
     path('review', views.ReviewView.as_view(), name='review'),
 
+    # Review phrases not seen for the longest time with tiles (drag and drop)
+    path('tilereview', views.TileReviewView.as_view(), name='tilereview'),
+
     # Practice correct accent translations
     path('accent', views.AccentView.as_view(), name='accent'),
 

@@ -440,6 +440,7 @@ class PracticeViewTests(TestCase):
     def test_passing_post_updates_strength_xp_and_session(self):
         strength = self.create_strength("Bonjour")
         session = self.client.session
+        session["view_name"] = "frendj:practice"
         session["test_count"] = 3
         session["correct_count"] = 2
         session.save()
@@ -486,6 +487,7 @@ class PracticeViewTests(TestCase):
 
     def test_get_finishes_quiz_after_quiz_length(self):
         session = self.client.session
+        session["view_name"] = "frendj:practice"
         session["test_count"] = QUIZ_LENGTH + 1
         session["correct_count"] = 8
         session.save()
@@ -664,6 +666,7 @@ class ReviewViewTests(TestCase):
     def test_get_completes_quiz_and_home_displays_message_once(self):
         self.create_strength("Bonjour")
         session = self.client.session
+        session["view_name"] = "frendj:review"
         session["test_count"] = QUIZ_LENGTH + 1
         session["correct_count"] = 8
         session.save()
@@ -715,6 +718,130 @@ class ReviewViewTests(TestCase):
         strength.refresh_from_db()
         self.assertEqual(strength.last_tested_at, original_test_time)
         self.assertTrue(response.context["form"].has_error("answer", "required"))
+
+
+class TileReviewViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="tile-review-user",
+            email="tile-review-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(
+            user=self.user,
+            name="Tile Review User",
+        )
+        self.module = Module.objects.create(name="Tile Review Module")
+        self.client.force_login(self.user)
+        self.url = reverse("frendj:tilereview")
+
+    def create_strength(self, phrase_text="Bonjour", translation_text="Hello"):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase=phrase_text,
+            module=self.module,
+        )
+        strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+            learned=True,
+            last_tested_at=timezone.now() - timedelta(days=1),
+        )
+        Translation.objects.create(
+            language="English",
+            translation=translation_text,
+            phrase=phrase,
+        )
+        return strength
+
+    def test_get_initializes_tile_review_and_word_bank(self):
+        strength = self.create_strength()
+
+        with patch("frendj.views.get_distractors", return_value=["there"]):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], strength.phrase)
+        self.assertEqual(response.context["view_name"], "frendj:tilereview")
+        self.assertEqual(response.context["test_count"], f"Card 1 of {QUIZ_LENGTH}")
+        self.assertCountEqual(
+            response.context["word_bank"],
+            ["Hello", "there"],
+        )
+        self.assertContains(response, "Tile Review")
+        self.assertEqual(self.client.session["test_count"], 1)
+        self.assertEqual(self.client.session["correct_count"], 0)
+
+    def test_get_resets_quiz_counts_when_switching_from_another_view(self):
+        self.create_strength()
+        session = self.client.session
+        session["view_name"] = "frendj:tilepractice"
+        session["test_count"] = 8
+        session["correct_count"] = 6
+        session.save()
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.session["view_name"], "frendj:tilereview")
+        self.assertEqual(self.client.session["test_count"], 1)
+        self.assertEqual(self.client.session["correct_count"], 0)
+
+    def test_passing_post_awards_tile_reward_and_updates_quiz_counts(self):
+        strength = self.create_strength(translation_text="Hello world")
+
+        response = self.client.post(self.url, {"answer": "Hello world"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        strength.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertEqual(strength.views, 1)
+        self.assertEqual(strength.strength, 100)
+        self.assertEqual(self.profile.xp, PLUS_2_XP)
+        self.assertTrue(self.client.session["response_accuracy"])
+        self.assertEqual(self.client.session["view_name"], "frendj:tilereview")
+        self.assertEqual(self.client.session["xp_reward"], PLUS_2_XP)
+        self.assertEqual(self.client.session["test_count"], 2)
+        self.assertEqual(self.client.session["correct_count"], 1)
+
+    def test_invalid_post_keeps_current_phrase_and_word_bank(self):
+        strength = self.create_strength()
+        original_test_time = timezone.now() - timedelta(days=3)
+        UserPhraseStrength.objects.filter(pk=strength.pk).update(
+            last_tested_at=original_test_time,
+        )
+
+        with patch("frendj.views.get_distractors", return_value=["there"]):
+            response = self.client.post(self.url, {"answer": ""})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], strength.phrase)
+        self.assertCountEqual(
+            response.context["word_bank"],
+            ["Hello", "there"],
+        )
+        self.assertTrue(response.context["form"].has_error("answer", "required"))
+        strength.refresh_from_db()
+        self.assertEqual(strength.last_tested_at, original_test_time)
+
+    def test_get_completes_tile_review_and_displays_message_once(self):
+        self.create_strength()
+        session = self.client.session
+        session["view_name"] = "frendj:tilereview"
+        session["test_count"] = QUIZ_LENGTH + 1
+        session["correct_count"] = 8
+        session.save()
+
+        response = self.client.get(self.url, follow=True)
+
+        self.assertRedirects(response, reverse("frendj:home"))
+        self.assertContains(response, "Tile Review quiz done!")
+        self.assertContains(response, "8 out of 12")
+        self.assertNotIn("quiz_complete_msg", self.client.session)
 
 
 class AccentViewTests(TestCase):
@@ -870,6 +997,7 @@ class AccentViewTests(TestCase):
     def test_get_completes_quiz_after_quiz_length(self):
         self.create_strength("Bonjour", "Hello")
         session = self.client.session
+        session["view_name"] = "frendj:accent"
         session["test_count"] = QUIZ_LENGTH + 1
         session["correct_count"] = 8
         session.save()
@@ -1714,6 +1842,15 @@ class FeedbackViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["view_name"], "frendj:tilepractice")
         self.assertContains(response, reverse("frendj:tilepractice"))
+
+    def test_tile_review_feedback_is_supported_and_returns_to_tile_review(self):
+        self.set_feedback_session(view_name="frendj:tilereview")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["view_name"], "frendj:tilereview")
+        self.assertContains(response, reverse("frendj:tilereview"))
 
     def test_module_context_uses_current_user_progress(self):
         UserPhraseStrength.objects.create(
