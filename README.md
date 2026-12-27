@@ -1,13 +1,7 @@
 # frendj - French / English language learning web app
 
->  [!WARNING] This app is undergoing a major overhaul - check commit notes to avoid downloading version with broken views
-
 ## Current changes
-- Completed refactoring all view classes for efficiency; next will refactor for standard Django recommended practices
-- Implement classes through inheritance
-- Adding alternative quiz views and improving quiz functionality, for example, fill in the blank exercies
-- Revise user progress tracking and decay
-- Improve quiz evaluation functions
+- Add tile excercise option for review / practice quizzes
 - Reorganize modules into different levels of difficulty
 
 ## Description
@@ -31,8 +25,8 @@ Practice, Review and Exam quiz views use different algorithms to select phrases 
 ### Quiz feedback page
 <img width="1440" height="882" alt="image" src="https://github.com/user-attachments/assets/fd6a9f3c-50f3-4ee3-ba0c-5609cfcaf6ca" />
 
-### Block learn view
-Block view lets user click or drag word tiles into place.
+### Tile learn view
+Tile view lets the user click or drag word tiles into place.
 <img width="1440" height="972" alt="image" src="https://github.com/user-attachments/assets/841aed66-9ee5-4065-b289-7cdff00adb41" />
 
 ### Module hub showing unlearned and learned module links to lessons

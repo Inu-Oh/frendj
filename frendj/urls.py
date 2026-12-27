@@ -15,11 +15,14 @@ urlpatterns = [
     # Learn new phrases
     path('learn/<int:pk>', views.LearnView.as_view(), name='learn'),
 
-    # Learn phrases joing word blocks
-    path('blocks/<int:pk>', views.BlockLearnView.as_view(), name='blocks'),
+    # Learn phrases joining word tiles (drag and drop)
+    path('tiles/<int:pk>', views.TileLearnView.as_view(), name='tiles'),
 
     # Practice weakest phrases
     path('practice',views.PracticeView.as_view(), name='practice'),
+
+    # Practice weakest phrases with tiles (drag and drop)
+    path('tilepractice', views.TilePracticeView.as_view(), name='tilepractice'),
 
     # Review phrases not seen for the longest time
     path('review', views.ReviewView.as_view(), name='review'),

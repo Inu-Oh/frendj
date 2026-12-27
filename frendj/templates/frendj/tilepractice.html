@@ -1,0 +1,251 @@
+{% extends "base_menu.html" %}
+{% load humanize %}
+
+{% block title %} - Tile Practice{% endblock title %}
+
+
+{% block content %}
+<div class="app-page quiz-page">
+    <div class="app-layout quiz-layout">
+        <main class="app-panel app-panel-content quiz-exercise" aria-labelledby="quiz-title">
+            <header class="quiz-heading">
+                <span class="quiz-language">
+                    {% if phrase.language == "French" %}
+                        French <span aria-hidden="true">
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </span> English
+                    {% else %}
+                        English <span aria-hidden="true">
+                            <i class="fa-solid fa-arrow-right"></i>
+                        </span> French
+                    {% endif %}
+                </span>
+                <h1 id="quiz-title">Build the sentence</h1>
+                <p>Choose the words in the right order to translate the phrase.</p>
+            </header>
+
+            {% if message and phrase %}
+                <p class="quiz-message">{{ message }}</p>
+            {% endif %}
+
+            {% if not phrase %}
+                <p class="quiz-empty">
+                    {% if message %}
+                        {{ message }}
+                    {% else %}
+                        Learn phrases before doing practice.
+                    {% endif %}
+                </p>
+            {% else %}
+                <section class="quiz-prompt" aria-labelledby="quiz-prompt-label">
+                    <span id="quiz-prompt-label" class="quiz-eyebrow">Translate this phrase</span>
+                    <p>{{ phrase }}</p>
+                </section>
+
+                <form id="quiz-answer-form" action="" method="post">
+                    {% if form.errors %}
+                        <p class="quiz-message">There was an error. Please try again.</p>
+                    {% endif %}
+                    {% csrf_token %}
+                    {{ form.answer.as_hidden }}
+
+                    <div class="quiz-answer-heading">
+                        <span id="quiz-answer-label">Your answer</span>
+                        <span id="quiz-answer-instructions">Click or drag words to add and arrange them.</span>
+                    </div>
+                    <div id="answer-words" class="quiz-answer" aria-labelledby="quiz-answer-label"
+                        aria-describedby="quiz-answer-instructions"></div>
+
+                    <div class="quiz-bank-heading">
+                        <span>Word bank</span>
+                        <span>{{ word_bank|length }} words</span>
+                    </div>
+                    <div id="word-bank" class="quiz-word-bank" aria-label="Available words">
+                        {% for word in word_bank %}
+                            <button type="button" class="btn btn-light quiz-word-button"
+                                data-word-index="{{ forloop.counter0 }}" draggable="true">
+                                {{ word }}
+                            </button>
+                        {% endfor %}
+                    </div>
+
+                    <div class="quiz-actions">
+                        <span></span>
+                        <button type="submit" class="btn btn-primary quiz-submit" disabled>
+                            Check answer
+                        </button>
+                    </div>
+                </form>
+            {% endif %}
+        </main>
+
+        <aside class="quiz-sidebar" aria-label="Learning progress">
+            {% include 'info_pane.html' %}
+        </aside>
+    </div>
+</div>
+{% endblock content %}
+
+
+{% block script %}
+<script>
+$(document).ready(function() {
+    const $answerForm = $('#quiz-answer-form');
+    const $answerInput = $answerForm.find('input[name="answer"]');
+    const $answerWords = $('#answer-words');
+    const $wordBank = $('#word-bank');
+    const $submitButton = $answerForm.find('button[type="submit"]');
+
+    function syncAnswer() {
+        const answerWords = $answerWords.find('.quiz-word-button')
+            .map(function () {
+                return $(this).text().trim();
+            })
+            .get();
+        
+        $answerInput.val(answerWords.join(' '));
+        $submitButton.prop('disabled', answerWords.length === 0);
+    }
+
+    syncAnswer();
+
+    $answerForm.on('submit', function(event) {
+        if (!$answerWords.find('.quiz-word-button').length) {
+            event.preventDefault();
+        }
+    });
+
+    function leaveWordBankPlaceholder(button) {
+        const placeholder = button.cloneNode(true);
+        placeholder.classList.add('quiz-word-placeholder');
+        placeholder.classList.add('text-light');
+        placeholder.disabled = true;
+        placeholder.draggable = false;
+        placeholder.setAttribute('aria-hidden', 'true');
+        button.replaceWith(placeholder);
+    }
+
+    function returnToWordBank(button) {
+        const buttonIndex = Number(button.dataset.wordIndex);
+        const $placeholder = $wordBank.children().filter(function () {
+            return Number(this.dataset.wordIndex) === buttonIndex &&
+                $(this).hasClass('quiz-word-placeholder');
+        }).first();
+
+        if ($placeholder.length) {
+            $placeholder.replaceWith(button);
+        } else {
+            const $nextButton = $wordBank.children().filter(function () {
+                return Number(this.dataset.wordIndex) > buttonIndex;
+            }).first();
+
+            if ($nextButton.length) {
+                $(button).insertBefore($nextButton);
+            } else {
+                $wordBank.append(button);
+            }
+        }
+
+        $(button).removeClass('btn-outline-primary').addClass('btn-light');
+    }
+
+    $(document).on('click', function(event) {
+        const $button = $(event.target).closest('.quiz-word-button');
+        if (!$button.length || $button.hasClass('quiz-word-placeholder')) return;
+
+        if ($button.parent().is($wordBank)) {
+            leaveWordBankPlaceholder($button[0]);
+            $answerWords.append($button);
+            $button.removeClass('btn-light').addClass('btn-outline-primary');
+            $button.trigger('focus');
+        } else if ($button.parent().is($answerWords)) {
+            returnToWordBank($button[0]);
+            $button.trigger('focus');
+        } else {
+            return;
+        }
+
+        syncAnswer();
+    });
+
+    $(document).on('dragstart', function(event) {
+        const $button = $(event.target).closest('.quiz-word-button');
+        if (!$button.length || $button.hasClass('quiz-word-placeholder')) return;
+
+        const button = $button[0];
+        const dataTransfer = event.originalEvent.dataTransfer;
+
+        dataTransfer.setData('text/plain', button.dataset.wordIndex);
+        dataTransfer.effectAllowed = 'move';
+        $button.addClass('opacity-50');
+    });
+
+    $(document).on('dragend', function(event) {
+        const $button = $(event.target).closest('.quiz-word-button');
+        if ($button.length) {
+            $button.removeClass('opacity-50');
+        }
+    });
+
+    $(document).on('dragover', function(event) {
+        if ($(event.target).closest('#answer-words, #word-bank').length) {
+            event.preventDefault();
+            event.originalEvent.dataTransfer.dropEffect = 'move';
+        }
+    });
+
+    $(document).on('drop', function(event) {
+        const $destination = $(event.target).closest('#answer-words, #word-bank');
+        if (!$destination.length) return;
+
+        event.preventDefault();
+        const wordIndex = event.originalEvent.dataTransfer.getData('text/plain');
+        const $button = $(`.quiz-word-button:not(.quiz-word-placeholder)[data-word-index="${wordIndex}"]`);
+        if (!$button.length) return;
+
+        if ($destination.is($wordBank)) {
+            returnToWordBank($button[0]) 
+        } else {
+            const $targetButton = $(event.target).closest('.quiz-word-button');
+            if ($targetButton.length && $targetButton[0] === $button[0]) {
+                return;
+            }
+
+            if ($button.parent().is($wordBank)) {
+                leaveWordBankPlaceholder($button[0]);
+            }
+
+            if ($targetButton.length) {
+                const bounds = $targetButton[0].getBoundingClientRect();
+                const midpointY = bounds.top + bounds.height / 2;
+                const isSameRow = Math.abs(event.clientY - midpointY) <= bounds.height / 2;
+                const isBefore = isSameRow
+                    ? event.clientX < bounds.left + bounds.width / 2
+                    : event.clientY < midpointY;
+                if (isBefore) {
+                    $button.insertBefore($targetButton);
+                } else {
+                    $button.insertAfter($targetButton);
+                }
+            } else {
+                $answerWords.append($button);
+            }
+            $button.removeClass('btn-light').addClass('btn-outline-primary');
+        }
+
+        syncAnswer();
+    });
+
+    document.addEventListener('keydown', function(event) {
+        if (event.key !== 'Enter' || event.shiftKey ||
+            !(event.target instanceof Element) ||
+            !event.target.closest('#quiz-answer-form')) {
+            return;
+        }
+
+        event.preventDefault();
+        $answerForm.find('button[type="submit"]')[0].click();
+    }, true);
+});
+</script>
+{% endblock script %}

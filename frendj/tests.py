@@ -17,6 +17,7 @@ from .views import (
     eval_answer,
     feedback,
     get_distractors,
+    PLUS_2_XP,
     PLUS_5_XP,
     PLUS_9_XP,
     QUIZ_LENGTH,
@@ -75,7 +76,7 @@ class HomeViewTests(TestCase):
             "user_phrase_strength_id": 34,
             "feedback_html": "<p>Feedback</p>",
             "matched_translation": "Bonjour",
-            "testing_view": "frendj:practice",
+            "view_name": "frendj:practice",
             "module_strength": 0,
             "test_count": 8,
             "correct_count": 6,
@@ -308,6 +309,8 @@ class LearnViewTests(TestCase):
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, 5)
         self.assertTrue(self.client.session["response_accuracy"])
+        self.assertEqual(self.client.session["view_name"], "frendj:learn")
+        self.assertEqual(self.client.session["xp_reward"], 5)
 
     def test_failed_post_marks_phrase_learned_without_awarding_xp(self):
         strength = self.create_phrase_strength("Bonjour")
@@ -379,7 +382,7 @@ class PracticeViewTests(TestCase):
         self.assertEqual(response.context["phrase"], weaker.phrase)
         self.assertNotEqual(response.context["phrase"], stronger.phrase)
         self.assertEqual(response.context["profile"], self.profile)
-        self.assertEqual(response.context["testing_view"], "frendj:practice")
+        self.assertEqual(response.context["view_name"], "frendj:practice")
         self.assertEqual(response.context["test_count"], f"Card 1 of {QUIZ_LENGTH}")
         self.assertEqual(self.client.session["test_count"], 1)
         self.assertEqual(self.client.session["correct_count"], 0)
@@ -498,6 +501,81 @@ class PracticeViewTests(TestCase):
         self.assertNotIn("test_count", self.client.session)
 
 
+class TilePracticeViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="tile-practice-user",
+            email="tile-practice-user@example.com",
+            password="password",
+        )
+        self.profile = Profile.objects.create(
+            user=self.user,
+            name="Tile Practice User",
+        )
+        self.module = Module.objects.create(name="Tile Practice Module")
+        self.client.force_login(self.user)
+        self.url = reverse("frendj:tilepractice")
+
+    def create_strength(self):
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="Bonjour",
+            module=self.module,
+        )
+        strength = UserPhraseStrength.objects.create(
+            user=self.user,
+            phrase=phrase,
+            learned=True,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="Hello world",
+            phrase=phrase,
+        )
+        return strength
+
+    def test_get_forwards_word_bank_to_template(self):
+        self.create_strength()
+
+        with patch("frendj.views.get_distractors", return_value=["there"]):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(
+            response.context["word_bank"],
+            ["Hello", "world", "there"],
+        )
+        self.assertContains(response, "data-word-index=")
+
+    def test_invalid_post_keeps_word_bank(self):
+        strength = self.create_strength()
+
+        with patch("frendj.views.get_distractors", return_value=["there"]):
+            response = self.client.post(self.url, {"answer": ""})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["phrase"], strength.phrase)
+        self.assertCountEqual(
+            response.context["word_bank"],
+            ["Hello", "world", "there"],
+        )
+
+    def test_successful_post_awards_configured_xp_reward(self):
+        self.create_strength()
+
+        response = self.client.post(self.url, {"answer": "Hello world"})
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:feedback"),
+            fetch_redirect_response=False,
+        )
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.xp, PLUS_2_XP)
+        self.assertEqual(self.client.session["xp_reward"], PLUS_2_XP)
+        self.assertEqual(self.client.session["view_name"], "frendj:tilepractice")
+
+
 class ReviewViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -554,7 +632,7 @@ class ReviewViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["phrase"], older.phrase)
         self.assertEqual(response.context["profile"], self.profile)
-        self.assertEqual(response.context["testing_view"], "frendj:review")
+        self.assertEqual(response.context["view_name"], "frendj:review")
         self.assertEqual(response.context["test_count"], f"Card 1 of {QUIZ_LENGTH}")
         self.assertEqual(self.client.session["test_count"], 1)
         self.assertEqual(self.client.session["correct_count"], 0)
@@ -677,7 +755,7 @@ class AccentViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["phrase"], strength.phrase)
         self.assertEqual(response.context["profile"], self.profile)
-        self.assertEqual(response.context["testing_view"], "frendj:accent")
+        self.assertEqual(response.context["view_name"], "frendj:accent")
         self.assertEqual(response.context["test_count"], f"Card 1 of {QUIZ_LENGTH}")
         self.assertEqual(self.client.session["test_count"], 1)
         self.assertEqual(self.client.session["correct_count"], 0)
@@ -1051,18 +1129,18 @@ class GetDistractorsTests(TestCase):
         self.assertCountEqual(selected, ["core", "common"])
 
 
-class BlockLearnViewTests(TestCase):
+class TileLearnViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
-            username="block-learner",
-            email="block-learner@example.com",
+            username="tile-learner",
+            email="tile-learner@example.com",
             password="password",
         )
-        self.profile = Profile.objects.create(user=self.user, name="Block Learner")
-        self.module = Module.objects.create(name="Block Module")
+        self.profile = Profile.objects.create(user=self.user, name="Tile Learner")
+        self.module = Module.objects.create(name="Tile Module")
         self.client.force_login(self.user)
 
-    def test_get_ends_block_quiz_when_unlearned_phrases_have_no_translations(self):
+    def test_get_ends_tile_quiz_when_unlearned_phrases_have_no_translations(self):
         phrase = Phrase.objects.create(
             language="French",
             phrase="Bonjour",
@@ -1071,7 +1149,7 @@ class BlockLearnViewTests(TestCase):
         UserPhraseStrength.objects.create(user=self.user, phrase=phrase)
 
         response = self.client.get(
-            reverse("frendj:blocks", kwargs={"pk": self.module.id}),
+            reverse("frendj:tiles", kwargs={"pk": self.module.id}),
             follow=True,
         )
 
@@ -1080,14 +1158,14 @@ class BlockLearnViewTests(TestCase):
             reverse("frendj:home"),
         )
         session = self.client.session
-        self.assertContains(response, "Block Module")
+        self.assertContains(response, "Tile Module")
         self.assertContains(response, "module complete")
         self.assertContains(response, "Grade: 0%")
         self.assertNotIn("quiz_complete_msg", session)
         self.assertNotIn("module_complete_msg", session)
         self.assertNotIn("user_phrase_strength_id", session)
 
-    def test_get_ends_block_quiz_when_module_has_no_unlearned_phrases(self):
+    def test_get_ends_tile_quiz_when_module_has_no_unlearned_phrases(self):
         phrase = Phrase.objects.create(
             language="French",
             phrase="Bonjour",
@@ -1101,7 +1179,7 @@ class BlockLearnViewTests(TestCase):
         )
 
         response = self.client.get(
-            reverse("frendj:blocks", kwargs={"pk": self.module.id}),
+            reverse("frendj:tiles", kwargs={"pk": self.module.id}),
             follow=True,
         )
 
@@ -1138,7 +1216,7 @@ class BlockLearnViewTests(TestCase):
 
         with patch("frendj.views.get_distractors", return_value=[]):
             response = self.client.get(
-                reverse("frendj:blocks", kwargs={"pk": self.module.id})
+                reverse("frendj:tiles", kwargs={"pk": self.module.id})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -1169,7 +1247,7 @@ class BlockLearnViewTests(TestCase):
 
         with patch("frendj.views.get_distractors", return_value=[]):
             response = self.client.post(
-                reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
+                reverse("frendj:tiles", kwargs={"pk": self.module.pk}),
                 {"answer": ""},
             )
 
@@ -1182,8 +1260,8 @@ class BlockLearnViewTests(TestCase):
             strength.pk,
         )
 
-    def test_post_redirects_to_blocks_when_session_has_no_current_phrase(self):
-        url = reverse("frendj:blocks", kwargs={"pk": self.module.pk})
+    def test_post_redirects_to_tiles_when_session_has_no_current_phrase(self):
+        url = reverse("frendj:tiles", kwargs={"pk": self.module.pk})
 
         response = self.client.post(url, {"answer": "Hello"})
 
@@ -1210,7 +1288,7 @@ class BlockLearnViewTests(TestCase):
 
         with CaptureQueriesContext(connection) as queries:
             response = self.client.post(
-                reverse("frendj:blocks", kwargs={"pk": self.module.pk}),
+                reverse("frendj:tiles", kwargs={"pk": self.module.pk}),
                 {"answer": "Hello world"},
             )
         assert_single_tracker_fetch(self, queries)
@@ -1228,6 +1306,8 @@ class BlockLearnViewTests(TestCase):
         self.assertEqual(strength.strength, 100)
         self.assertEqual(self.profile.xp, 2)
         self.assertTrue(self.client.session["response_accuracy"])
+        self.assertEqual(self.client.session["view_name"], "frendj:tiles")
+        self.assertEqual(self.client.session["xp_reward"], 2)
 
 
 class UserPhraseStrengthTestCase(TestCase):
@@ -1579,7 +1659,7 @@ class FeedbackViewTests(TestCase):
     def set_feedback_session(self, **overrides):
         session = self.client.session
         data = {
-            "testing_view": "frendj:practice",
+            "view_name": "frendj:practice",
             "phrase_id": self.phrase.pk,
             "matched_translation": "Hello",
             "response_accuracy": True,
@@ -1606,8 +1686,8 @@ class FeedbackViewTests(TestCase):
 
         self.assertRedirects(response, reverse("frendj:home"))
 
-    def test_invalid_testing_view_redirects_home(self):
-        self.set_feedback_session(testing_view="not-a-view")
+    def test_invalid_view_name_redirects_home(self):
+        self.set_feedback_session(view_name="not-a-view")
 
         response = self.client.get(self.url)
 
@@ -1626,6 +1706,15 @@ class FeedbackViewTests(TestCase):
         self.assertEqual(response.context["progress"], 33)
         self.assertContains(response, reverse("frendj:practice"))
 
+    def test_tile_practice_feedback_is_supported_and_returns_to_tile_practice(self):
+        self.set_feedback_session(view_name="frendj:tilepractice")
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["view_name"], "frendj:tilepractice")
+        self.assertContains(response, reverse("frendj:tilepractice"))
+
     def test_module_context_uses_current_user_progress(self):
         UserPhraseStrength.objects.create(
             user=self.user,
@@ -1643,7 +1732,7 @@ class FeedbackViewTests(TestCase):
             phrase=other_module_phrase,
             learned=False,
         )
-        self.set_feedback_session(testing_view="frendj:learn")
+        self.set_feedback_session(view_name="frendj:learn")
 
         response = self.client.get(self.url)
 

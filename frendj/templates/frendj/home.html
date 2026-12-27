@@ -34,6 +34,16 @@
                                 &nbsp; &raquo; &nbsp; strengthen skills and memory
                             </a>
                         </div>
+                        <div class="py-2 ms-3" title="Practice forming sentences with tiles">
+                            <a href="{% url 'frendj:tilepractice' %}" alt="Practice weakest phrases"
+                                class="link-style">
+                                <span class="fs-5">
+                                    <i class="fa-solid fa-cubes-stacked"></i>
+                                    &nbsp; Tile Practice
+                                </span>
+                                &nbsp; &raquo; &nbsp; practice weakest phrases with tiles
+                            </a>
+                        </div>
                         <div class="py-2 ms-3" title="Review what you've learned">
                             <a href="{% url 'frendj:review' %}" alt="Review what you've learned"
                                 class="link-style py-3">
@@ -74,36 +84,45 @@
 </div>
 
 {% if quiz_complete_msg or module_complete_msg %}
-<div class="modal fade" id="quiz-complete-modal" tabindex="-1" 
-    aria-labelledby="quiz-complete-label" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-body p-4 m-4">
-                <div class="modal-section mb-4 p-4 rounded-3 row">
-                    <h1 class="modal-title" id="quiz-complete-label">
-                        {% if module_complete_msg %}Module Complete{% else %}Quiz Complete{% endif %}
-                    </h1>
-                    {% if module_complete_msg %}
-                        <div class="pt-4">{{ module_complete_msg|safe }}</div>
-                    {% endif %}
-                    {% if quiz_complete_msg %}
-                        <p class="pt-4">{{ quiz_complete_msg|safe }}</p>
-                    {% endif %}
-                </div>  
-            </div>
+<div class="modal fade" id="quiz-complete-modal" tabindex="-1"
+     aria-labelledby="quiz-complete-label" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 shadow">
+            <div class="modal-body p-4 p-md-5 text-center">
 
-            <div class="modal-footer border-0 p-3">
-                <button type="button" class="btn btn-outline-dark modal-btn"
-                    data-bs-dismiss="modal">Close</button>
+                <div class="completion-icon mx-auto fs-1 mb-3" aria-hidden="true">
+                    ✓
+                </div>
+
+                <h2 class="modal-title h3 mb-3" id="quiz-complete-label">
+                    {% if module_complete_msg %}Module Complete{% else %}Quiz Complete{% endif %}
+                </h2>
+
+                {% if module_complete_msg %}
+                    <div class="completion-message mb-4">
+                        {{ module_complete_msg|safe }}
+                    </div>
+                {% endif %}
+
+                {% if quiz_complete_msg %}
+                    <div class="completion-message mb-4">
+                        {{ quiz_complete_msg|safe }}
+                    </div>
+                {% endif %}
+
+                <button type="button" class="btn btn-outline-dark modal-btn px-4"
+                        data-bs-dismiss="modal">
+                    Continue
+                </button>
             </div>
         </div>
     </div>
 </div>
 
 <script>
-    $modal = $('#quiz-complete-modal');
+    const $modal = $('#quiz-complete-modal');
 
-    $(document).ready(function() {
+    $(document).ready(function () {
         $modal.modal('show');
     });
 

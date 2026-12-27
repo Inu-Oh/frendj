@@ -46,10 +46,10 @@
                     <span></span>
                     <a id="feedback-button" class="btn btn-primary"
                         autofocus
-                        {% if testing_view == 'frendj:learn' or testing_view == 'frendj:blocks' %}
-                            href="{% url testing_view module.id %}"
+                        {% if view_name == 'frendj:learn' or view_name == 'frendj:tiles' %}
+                            href="{% url view_name module.id %}"
                         {% else %}
-                            href="{% url testing_view %}" 
+                            href="{% url view_name %}" 
                         {% endif %}
                         >Next</a>
                 </div>

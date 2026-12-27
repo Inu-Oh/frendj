@@ -660,7 +660,18 @@ body {
     margin-left: 0.5rem;
 }
 
-#module-complete-modal, #quiz-complete-modal {
+.completion-icon {
+    display: grid;
+    place-items: center;;
+    font-weight: 700;
+}
+
+.completion-message {
+    color: #1d2b45;
+    line-height: 1.6;
+}
+
+#quiz-complete-modal {
     background-color: rgba(124, 117, 150, 0.5);
 }
 
@@ -671,6 +682,12 @@ body {
 .modal-section, .modal-btn {
     background-color: rgba(124, 117, 150, 0.05);
     border-color: rgba(124, 117, 150, 0.05);
+}
+
+.modal-btn:hover,
+.modal-btn:focus-visible {
+    background-color: #000 !important;
+    border-color: #000 !important;
 }
 
 #profile-modal .modal-dialog {
@@ -698,7 +715,6 @@ body {
 }
 
 .modal-section,
-.modal-btn,
 .btn-outline-dark {
     background-color: rgba(124, 117, 150, 0.05);
     border-color: rgba(124, 117, 150, 0.05);
