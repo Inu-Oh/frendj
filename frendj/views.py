@@ -865,7 +865,7 @@ class ReviewView(PracticeView):
     phrase_order = ('last_tested_at', 'pk')
 
 
-class TileReviewView(ReviewView):
+class TileReviewView(TilePracticeView):
     """
     Test form. Prompts user to reorder scattered set of tiles to form
     valid translation of phrase. It's based on ReviewView.
@@ -873,23 +873,7 @@ class TileReviewView(ReviewView):
 
     template_name = 'frendj/tilereview.html'
     view_name = 'frendj:tilereview'
-    success_xp_reward = PLUS_2_XP
-
-    def get_context_data(self, user_phrase_strength=None, **kwargs):
-        if user_phrase_strength is None:
-            user_phrase_strength = self.get_next_phrase_strength()
-        context = super().get_context_data(
-            user_phrase_strength=user_phrase_strength,
-            **kwargs,
-        )
-        if user_phrase_strength is not None:
-            translation = user_phrase_strength.phrase.phrase_translations.first()
-            translation_words = re.findall(r"\b[\w']+\b", translation.translation)
-            distractors = get_distractors(translation.language)
-            word_bank = translation_words + distractors
-            shuffle(word_bank)
-            context['word_bank'] = word_bank
-        return context
+    phrase_order = ('last_tested_at', 'pk')
 
 
 class AccentView(LoginRequiredMixin, TemplateView):
