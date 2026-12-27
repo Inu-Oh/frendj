@@ -51,16 +51,6 @@ def clear_session_data(request, *previous_question_data) -> None:
         request.session.pop(data_key, None)
 
 
-def set_quiz_session(request, view_name: str) -> None:
-    if request.session.get('view_name') != view_name:
-        request.session['view_name'] = view_name
-        request.session['test_count'] = RESET_TEST_COUNT
-        request.session['correct_count'] = RESET_SCORE
-    else:
-        request.session.setdefault('test_count', RESET_TEST_COUNT)
-        request.session.setdefault('correct_count', RESET_SCORE)
-
-
 def end_module(request, module: str, module_strength: int) -> HttpResponseRedirect:
     msg = f'<h5 class="pb-3">Congrats!</h5><p><b>{module}'
     msg += f'</b> module complete</p><p class="fs-4">Grade: {module_strength}%</p>'
@@ -319,6 +309,16 @@ def match_answer(
     feedback_html = feedback(raw_answer, best_translation)
 
     return best_score, feedback_html, best_translation
+
+
+def set_quiz_session(request, view_name: str) -> None:
+    if request.session.get('view_name') != view_name:
+        request.session['view_name'] = view_name
+        request.session['test_count'] = RESET_TEST_COUNT
+        request.session['correct_count'] = RESET_SCORE
+    else:
+        request.session.setdefault('test_count', RESET_TEST_COUNT)
+        request.session.setdefault('correct_count', RESET_SCORE)
 
 
 class Home(LoginRequiredMixin, TemplateView):
@@ -724,20 +724,26 @@ class PracticeView(LoginRequiredMixin, TemplateView):
         'xp_reward',
         'matched_translation'
     ]
+    phrase_order = ('strength', 'pk')
 
     def get_next_phrase_strength(self, *, for_update=False):
         translated_phrases = Translation.objects.filter(
             phrase_id=OuterRef('phrase_id'),
         )
-        strengths = UserPhraseStrength.objects.filter(
-            user=self.request.user,
-            learned=True,
-        ).filter(Exists(translated_phrases))
+        strengths = (
+            UserPhraseStrength.objects
+            .filter(user=self.request.user)
+            .filter(
+                learned=True,
+                last_tested_at__isnull=False,
+            )
+            .filter(Exists(translated_phrases))
+        )
         if for_update:
             strengths = strengths.select_for_update()
         return (
             strengths.select_related('phrase')
-            .order_by('strength', 'pk')
+            .order_by(*self.phrase_order)
             .first()
         )
 
@@ -848,115 +854,15 @@ class TilePracticeView(PracticeView):
         return context
 
 
-class ReviewView(LoginRequiredMixin, TemplateView):
+class ReviewView(PracticeView):
     """
     Test form. Prompts user to translate phrases one at a time. Selects phrase not 
     seen by user in longest time. (Does not test accent and punctuation.)
     """
 
-    form_class = TestForm
     template_name = 'frendj/review.html'
     view_name = 'frendj:review'
-    success_xp_reward = PLUS_5_XP
-    prev_card_sess_keys = [
-        'phrase_id', 'response_accuracy', 'feedback_html', 'xp_reward', 'matched_translation'
-    ]
-
-    def get_next_phrase_strength(self, *, for_update=False):
-        translated_phrases = Translation.objects.filter(
-            phrase_id=OuterRef('phrase_id'),
-        )
-        strengths = UserPhraseStrength.objects.filter(
-            user=self.request.user,
-            learned=True,
-            last_tested_at__isnull=False,
-        ).filter(Exists(translated_phrases))
-        if for_update:
-            strengths = strengths.select_for_update()
-        return (
-            strengths.select_related('phrase')
-            .order_by('last_tested_at', 'pk')
-            .first()
-        )
-
-    def get(self, request, *args, **kwargs):
-        # Clear session data for previously tested phrase if present
-        clear_session_data(request, *self.prev_card_sess_keys)
-
-        # Store view name in session for feedback and reset quiz counts on view changes
-        set_quiz_session(request, self.view_name)
-        test_count = request.session['test_count']
-        correct_count = request.session['correct_count']
-
-        # End exerice after test count reaches set quiz length or there's no learned phrase
-        if test_count > QUIZ_LENGTH:
-            return end_quiz(request, self.__class__.__name__[:-4], correct_count)
-
-        # Select question or redirect if not abailable. Add context.
-        if self.get_next_phrase_strength() is None:
-            return redirect(reverse_lazy('frendj:home'))
-
-        return super().get(request, *args, **kwargs)
-
-    def get_context_data(self, user_phrase_strength=None, **kwargs):
-        context = super().get_context_data(**kwargs)
-        test_count = self.request.session.get('test_count', RESET_TEST_COUNT)
-        if user_phrase_strength is None:
-            user_phrase_strength = self.get_next_phrase_strength()
-
-        if 'form' not in context:
-            context['form'] = self.form_class()
-
-        context.update({
-            'profile': get_profile(self.request),
-            'phrase': user_phrase_strength.phrase,
-            'view_name': self.view_name,
-            'test_count': f"Card {test_count} of {QUIZ_LENGTH}",
-            'progress': round( ( (test_count - 1) / QUIZ_LENGTH) * 100 ),
-        })
-        return context
-
-    def post(self, request, *args, **kwargs):
-        set_quiz_session(request, self.view_name)
-
-        form = self.form_class(request.POST)
-        if not form.is_valid():
-            user_phrase_strength = self.get_next_phrase_strength()
-            if user_phrase_strength is None:
-                return redirect(reverse_lazy('frendj:home'))
-            return self.render_to_response(
-                self.get_context_data(
-                    form=form,
-                    user_phrase_strength=user_phrase_strength,
-                )
-            )
-
-        with transaction.atomic():
-            user_phrase_strength = self.get_next_phrase_strength(for_update=True)
-            if user_phrase_strength is None:
-                return redirect(reverse_lazy('frendj:home'))
-            translations = user_phrase_strength.phrase.phrase_translations.all()
-            best_score, feedback_html, matched_translation = match_answer(form, translations)
-            passed = best_score >= PASS_SCORE
-            user_phrase_strength.record_score(best_score)
-            if passed:
-                Profile.objects.filter(user=request.user).update(
-                    xp=F('xp') + self.success_xp_reward
-                )
-                request.session['correct_count'] = request.session.get('correct_count', 0) + 1
-            user_phrase_strength.last_tested_at = timezone.now()
-            user_phrase_strength.save()
-
-        # Store data in session for feedback view and increment test count
-        request.session.update({
-            'phrase_id': user_phrase_strength.phrase.id,
-            'response_accuracy': passed,
-            'feedback_html': feedback_html,
-            'xp_reward': self.success_xp_reward if passed else None,
-            'test_count': request.session.get('test_count', RESET_TEST_COUNT) + 1,
-            'matched_translation': matched_translation,
-        })
-        return redirect(reverse_lazy('frendj:feedback'))
+    phrase_order = ('last_tested_at', 'pk')
 
 
 class TileReviewView(ReviewView):

@@ -353,7 +353,14 @@ class PracticeViewTests(TestCase):
         self.client.force_login(self.user)
         self.url = reverse("frendj:practice")
 
-    def create_strength(self, phrase_text, *, strength=0, learned=True):
+    def create_strength(
+        self,
+        phrase_text,
+        *,
+        strength=0,
+        learned=True,
+        tested=True,
+    ):
         phrase = Phrase.objects.create(
             language="French",
             phrase=phrase_text,
@@ -364,6 +371,7 @@ class PracticeViewTests(TestCase):
             phrase=phrase,
             learned=learned,
             strength=strength,
+            last_tested_at=timezone.now() if tested else None,
         )
         Translation.objects.create(
             language="English",
@@ -417,6 +425,17 @@ class PracticeViewTests(TestCase):
             phrase=phrase,
             learned=True,
         )
+
+        response = self.client.get(self.url)
+
+        self.assertRedirects(
+            response,
+            reverse("frendj:home"),
+            fetch_redirect_response=False,
+        )
+
+    def test_get_redirects_home_when_learned_phrases_have_not_been_tested(self):
+        self.create_strength("Untested", tested=False)
 
         response = self.client.get(self.url)
 
@@ -528,6 +547,7 @@ class TilePracticeViewTests(TestCase):
             user=self.user,
             phrase=phrase,
             learned=True,
+            last_tested_at=timezone.now(),
         )
         Translation.objects.create(
             language="English",
