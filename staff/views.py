@@ -35,6 +35,14 @@ from .forms import (
 )
 
 PHRASE_CSV_PATH = 'import_data.csv'
+PHRASE_CSV_FIELDS = (
+    "phrase_id",
+    "module_level",
+    "module_name",
+    "phrase",
+    "phrase_lang",
+    "translations",
+)
 PHRASE_DELETE_MISSING_SESSION_KEY = 'phrase_csv_delete_missing'
 DISTRACTOR_CSV_PATH = 'import_distractors.csv'
 DISTRACTOR_DELETE_MISSING_SESSION_KEY = 'distractor_csv_delete_missing'
@@ -64,7 +72,7 @@ class StaffMenuView(LoginRequiredMixin, StaffRequiredMixin, TemplateView):
             'profile': get_object_or_404(Profile, user=self.request.user),
             'modules': Module.objects.annotate(
                 phrase_count=Count('phrases_in_module')
-            ).order_by('name'),
+            ).order_by('level', 'name'),
             'phrases': Phrase.objects.all().order_by('phrase'),
             'translations': Translation.objects.all().order_by('translation'),
             'distractors': Distractor.objects.all().order_by('word'),
@@ -273,22 +281,33 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         try:
             with open(PHRASE_CSV_PATH, newline="", encoding="utf-8-sig") as csvfile:
                 data_reader = reader(csvfile)
-                next(data_reader, None)
-                for row_num, row in enumerate(data_reader, start=2):
-                    try:
-                        data_list.append({
-                            'phrase_id': row[0] if row[0].strip() else None,
-                            'module_name': row[1],
-                            'phrase': row[2],
-                            'phrase_lang': row[3],
-                            'translations': loads(row[4])
-                        })
+                header = next(data_reader, None)
+                if header != list(PHRASE_CSV_FIELDS):
+                    csv_errors.append(
+                        "The CSV header must be "
+                        f"{','.join(PHRASE_CSV_FIELDS)}."
+                    )
+                else:
+                    for row_num, row in enumerate(data_reader, start=2):
+                        try:
+                            if len(row) != len(PHRASE_CSV_FIELDS):
+                                raise ValueError(
+                                    f"Expected {len(PHRASE_CSV_FIELDS)} columns."
+                                )
+                            data_list.append({
+                                'phrase_id': row[0] if row[0].strip() else None,
+                                'module_level': row[1].strip(),
+                                'module_name': row[2],
+                                'phrase': row[3],
+                                'phrase_lang': row[4],
+                                'translations': loads(row[5]),
+                            })
         # If an error occurs fromat an appropriate error message
-                    except (ValueError, IndexError) as e:
-                        csv_errors.append(
-                            f"There was an error reading row {row_num} of the CSV. "
-                            f"{e}. Correct the CSV before proceeding."
-                        )
+                        except (ValueError, IndexError) as e:
+                            csv_errors.append(
+                                f"There was an error reading row {row_num} of the CSV. "
+                                f"{e}. Correct the CSV before proceeding."
+                            )
         except FileNotFoundError:
             csv_errors.append(f"The file {PHRASE_CSV_PATH} was not found.")
         except (OSError, CSV_Error) as e:
@@ -328,6 +347,11 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         translations_blank_rows = []
         translations_too_long_rows = []
         translations_duplicate_rows = []
+        module_level_invalid_rows = []
+        module_level_conflict_rows = []
+        module_levels_by_name = {}
+        module_name_case_conflict_rows = []
+        module_names_by_key = {}
 
         # Loop through CSV data to check each error type starting vith ID column
         row = 1
@@ -350,6 +374,23 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                 module_name_too_long_rows.append(f'"{module_name}" at row {row}')
             elif not ALLOWED_PHRASE.fullmatch(module_name):
                 module_name_not_allowed_rows.append(f'"{module_name}" at row {row}')
+            try:
+                module_level = int(item['module_level'])
+            except (TypeError, ValueError):
+                module_level_invalid_rows.append(str(row))
+            else:
+                module_key = module_name.casefold()
+                previous_name = module_names_by_key.get(module_key)
+                if previous_name is not None and previous_name != module_name:
+                    module_name_case_conflict_rows.append(str(row))
+                module_names_by_key[module_key] = module_name
+                if not 1 <= module_level <= 10:
+                    module_level_invalid_rows.append(str(row))
+                else:
+                    previous_level = module_levels_by_name.get(module_key)
+                    if previous_level is not None and previous_level != module_level:
+                        module_level_conflict_rows.append(str(row))
+                    module_levels_by_name[module_key] = module_level
             # Check that phrases are present and only contain alphabetic characters and punctuation
             phrase = item["phrase"]
             if not phrase:
@@ -443,11 +484,36 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                 "Remove any chars other than alphanumeric and punctuation from the following: "
                 + ", ".join(module_name_not_allowed_rows)
             )
+        if module_name_case_conflict_rows:
+            module_errors.append(
+                "Rows for the same module must use identical capitalization. "
+                "Conflicting rows: "
+                + ", ".join(module_name_case_conflict_rows)
+            )
         if module_errors:
             module_errors.append("Correct all module name errors before running the test again.")
             error_sections.append({
                 'title': "Module name column",
                 'messages': module_errors,
+            })
+        module_level_errors = []
+        if module_level_invalid_rows:
+            module_level_errors.append(
+                "The following rows must contain a level from 1 through 10: "
+                + ", ".join(module_level_invalid_rows)
+            )
+        if module_level_conflict_rows:
+            module_level_errors.append(
+                "Rows for the same module must use the same level. Conflicting rows: "
+                + ", ".join(module_level_conflict_rows)
+            )
+        if module_level_errors:
+            module_level_errors.append(
+                "Correct all module level errors before running the test again."
+            )
+            error_sections.append({
+                'title': "Module level column",
+                'messages': module_level_errors,
             })
         
         # Fromat message if phrases are not present, only contain alphabetic chars, or are duplicates
@@ -576,15 +642,22 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         try:
             with open(file_path, newline="", encoding="utf-8-sig") as csvfile:
                 data_reader = reader(csvfile)
-                next(data_reader, None)
+                header = next(data_reader, None)
+                if header != list(PHRASE_CSV_FIELDS):
+                    return [], True
                 for _, row in enumerate(data_reader, start=2):
                     try:
+                        if len(row) != len(PHRASE_CSV_FIELDS):
+                            raise ValueError(
+                                f"Expected {len(PHRASE_CSV_FIELDS)} columns."
+                            )
                         data_list.append({
                             'phrase_id': int(row[0].strip()) if row[0].strip() else None,
-                            'module_name': row[1].strip(),
-                            'phrase': row[2].strip(),
-                            'phrase_lang': row[3].strip().title(),
-                            'translations': loads(row[4])
+                            'module_level': row[1].strip(),
+                            'module_name': row[2].strip(),
+                            'phrase': row[3].strip(),
+                            'phrase_lang': row[4].strip().title(),
+                            'translations': loads(row[5]),
                         })
         # If an error occurs, redirect back to DistractorCsvTestView.
                     except (ValueError, IndexError):
@@ -599,6 +672,8 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         phrase_by_id = {p.pk: p for p in phrases}
         final_keys = set()
         seen_ids = set()
+        module_levels_by_name = {}
+        module_names_by_key = {}
         row = 1
         for item in data_list:
             row += 1
@@ -617,6 +692,25 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
             ):
                 error = True
                 break
+            try:
+                module_level = int(item['module_level'])
+            except (TypeError, ValueError):
+                error = True
+                break
+            if not 1 <= module_level <= 10:
+                error = True
+                break
+            module_key = mod_name.casefold()
+            previous_name = module_names_by_key.get(module_key)
+            if previous_name is not None and previous_name != mod_name:
+                error = True
+                break
+            module_names_by_key[module_key] = mod_name
+            previous_level = module_levels_by_name.get(module_key)
+            if previous_level is not None and previous_level != module_level:
+                error = True
+                break
+            module_levels_by_name[module_key] = module_level
             # Check that phrases ware entered, are unique and only contain 248 alphabetic characters
             p = item['phrase']
             phrase_language = item['phrase_lang']
@@ -669,6 +763,52 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         phrase_changes = []
         phrases_edited = 0
         new = []
+        stored_modules = {
+            module.name.casefold(): module for module in Module.objects.all()
+        }
+        module_level_changes = []
+        module_name_changes = []
+        modules_edited = set()
+        csv_module_names = {
+            item['module_name'].casefold() for item in data_list
+        }
+        modules_to_be_added_by_name = {}
+        for item in data_list:
+            module_key = item['module_name'].casefold()
+            if module_key not in stored_modules:
+                module_level = int(item['module_level'])
+                modules_to_be_added_by_name.setdefault(
+                    module_key,
+                    (
+                        item['module_name'],
+                        dict(Module.LEVEL_CHOICES)[module_level],
+                        module_level,
+                    ),
+                )
+            module = stored_modules.get(module_key)
+            module_level = int(item['module_level'])
+            if module and module.pk not in modules_edited:
+                if module.name != item['module_name']:
+                    module_name_changes.append(
+                        f"{module.name} -> {item['module_name']}"
+                    )
+                if module.level != module_level:
+                    module_level_changes.append(
+                        f"{module.name}: {module.get_level_display()} -> "
+                        f"{dict(Module.LEVEL_CHOICES)[module_level]}"
+                    )
+                if (
+                    module.name != item['module_name']
+                    or module.level != module_level
+                ):
+                    modules_edited.add(module.pk)
+        modules_to_be_added = [
+            (name, level_label)
+            for name, level_label, _ in sorted(
+                modules_to_be_added_by_name.values(),
+                key=lambda module: (module[2], module[0].casefold()),
+            )
+        ]
         # Count all the items in the data list
         for item in data_list:
             # Count new items as those without a phrase ID
@@ -717,9 +857,13 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         # Count and track the phrases and modules that will be deleted from the database
         if delete_missing:
             phrases_to_be_deleted = [p for p in phrases if p.pk not in csv_phrase_ids]
-            stored_modules = list(Module.objects.values_list('name', flat=True))
-            csv_modules = {item['module_name'].casefold() for item in data_list}
-            modules_to_be_deleted = [m for m in stored_modules if m.casefold() not in csv_modules]
+            stored_module_names = list(
+                Module.objects.values_list('name', flat=True)
+            )
+            modules_to_be_deleted = [
+                name for name in stored_module_names
+                if name.casefold() not in csv_module_names
+            ]
         else:
             modules_to_be_deleted = phrases_to_be_deleted = []
 
@@ -735,6 +879,11 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
             'phrases_to_be_deleted': phrases_to_be_deleted,
             'deleted_modules_count': len(modules_to_be_deleted),
             'modules_to_be_deleted': modules_to_be_deleted,
+            'modules_to_be_added': modules_to_be_added,
+            'modules_added_count': len(modules_to_be_added),
+            'module_name_changes': module_name_changes,
+            'module_level_changes': module_level_changes,
+            'modules_edited': len(modules_edited),
         }
 
     def get(self, request):
@@ -792,6 +941,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
         # Populate / update the database. First set up variables to track changes.
         added_phrases = 0
         added_modules = 0
+        edited_modules = 0
         added_translations = 0
         added_strength_objs = 0
         edited_phrase_modules = 0
@@ -861,9 +1011,25 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                     module_key = module_name.casefold()
                     module = modules_by_name.get(module_key)
                     if module is None:
-                        module = Module.objects.create(name=module_name)
+                        module_level = int(item['module_level'])
+                        module = Module.objects.create(
+                            name=module_name,
+                            level=module_level,
+                        )
                         modules_by_name[module_key] = module
                         added_modules += 1
+                    else:
+                        module_level = int(item['module_level'])
+                        module_fields = []
+                        if module.name != module_name:
+                            module.name = module_name
+                            module_fields.append('name')
+                        if module.level != module_level:
+                            module.level = module_level
+                            module_fields.append('level')
+                        if module_fields:
+                            module.save(update_fields=module_fields)
+                            edited_modules += 1
 
                     phrase_id = item['phrase_id']
                     if phrase_id is not None:
@@ -955,6 +1121,9 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 export_data.append({
                     'phrase_id': phrase.pk,
                     'module_name': phrase.module.name if phrase.module_id else "",
+                    'module_level': (
+                        phrase.module.level if phrase.module_id else ""
+                    ),
                     'phrase': phrase.phrase,
                     'phrase_lang': phrase.language,
                     'translations': dumps(
@@ -980,7 +1149,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                 temporary_export = Path(export.name)
                 writer = DictWriter(
                     export,
-                    fieldnames=["phrase_id", "module_name", "phrase", "phrase_lang", "translations"]
+                    fieldnames=PHRASE_CSV_FIELDS
                 )
                 writer.writeheader()
                 for phrase in export_data:
@@ -989,7 +1158,8 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
                             'module_name': phrase["module_name"],
                             'phrase': phrase["phrase"],
                             'phrase_lang': phrase["phrase_lang"],
-                            'translations': phrase["translations"]
+                            'translations': phrase["translations"],
+                            'module_level': phrase["module_level"],
                         })
                 export.flush()
                 os.fsync(export.fileno())
@@ -1012,6 +1182,7 @@ class PhraseCsvImportView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequ
             request,
             (
                 f"Modules added: {added_modules}\n"
+                f"Modules updated: {edited_modules}\n"
                 f"Modules deleted: {deleted_modules_count}\n"
                 f"Phrases added: {added_phrases}\n"
                 f"Phrase modules edited: {edited_phrase_modules}\n"

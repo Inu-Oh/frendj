@@ -30,6 +30,12 @@ class StaffViewTests(TestCase):
         self.client.force_login(self.staff_user)
         self.module = Module.objects.create(name="Basics")
 
+    def test_invalid_module_levels_fail_model_validation(self):
+        for level in (0, 11, "invalid"):
+            with self.subTest(level=level):
+                module = Module(name="Level Check", level=level)
+                self.assertFalse(module.is_valid_module())
+
     def create_staff_user_with_permission(self, codename):
         user = get_user_model().objects.create_user(
             username=f"staff-{codename}",
@@ -86,10 +92,23 @@ class StaffViewTests(TestCase):
         self.assertContains(response, "Basics (2)")
         self.assertContains(response, "Greetings (0)")
 
+    def test_modules_page_orders_by_level_and_displays_level(self):
+        hardest = Module.objects.create(name="Alpha Module", level=9)
+        easiest = Module.objects.create(name="Zulu Module", level=2)
+
+        response = self.client.get(reverse("frendj:modules"))
+
+        ordered_modules = list(response.context["modules"])
+        self.assertLess(
+            ordered_modules.index(easiest),
+            ordered_modules.index(hardest),
+        )
+        self.assertContains(response, "Basic (2)")
+
     def test_create_module_saves_and_redirects_to_add_phrase(self):
         response = self.client.post(
             reverse("staff:add_module"),
-            {"name": "Greetings"},
+            {"name": "Greetings", "level": 1},
         )
         module = Module.objects.get(name="Greetings")
 
@@ -170,7 +189,7 @@ class StaffViewTests(TestCase):
 
         response = self.client.post(
             reverse("staff:edit_module", kwargs={"pk": self.module.pk}),
-            {"name": "Foundations"},
+            {"name": "Foundations", "level": 4},
         )
 
         self.assertRedirects(
@@ -180,6 +199,7 @@ class StaffViewTests(TestCase):
         )
         self.module.refresh_from_db()
         self.assertEqual(self.module.name, "Foundations")
+        self.assertEqual(self.module.level, 4)
 
     def test_update_phrase_saves_and_redirects(self):
         phrase = Phrase.objects.create(
@@ -283,12 +303,20 @@ class PhraseCsvTestViewTests(TestCase):
         csv_file = StringIO()
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(
-            ["phrase_id", "module_name", "phrase", "phrase_lang", "translations"]
+            [
+                "phrase_id",
+                "module_level",
+                "module_name",
+                "phrase",
+                "phrase_lang",
+                "translations",
+            ]
         )
         for phrase_id, module_name, phrase, language, translations in rows:
             csv_writer.writerow(
                 [
                     phrase_id,
+                    1,
                     module_name,
                     phrase,
                     language,
@@ -306,8 +334,8 @@ class PhraseCsvTestViewTests(TestCase):
 
     def test_post_redirects_to_update_when_csv_is_valid(self):
         response = self.post_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,bonjour,English,"[""hello"", ""hi""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,bonjour,English,"[""hello"", ""hi""]"\n'
         )
 
         self.assertRedirects(
@@ -322,8 +350,8 @@ class PhraseCsvTestViewTests(TestCase):
 
     def test_post_preserves_selected_delete_missing_option(self):
         response = self.post_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,bonjour,English,"[""hello""]"\n',
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,bonjour,English,"[""hello""]"\n',
             delete_missing=True,
         )
 
@@ -339,8 +367,8 @@ class PhraseCsvTestViewTests(TestCase):
         session.save()
 
         response = self.post_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ",Basics,bonjour,English\n"
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ",1,Basics,bonjour,English\n"
         )
 
         self.assertEqual(response.status_code, 200)
@@ -350,8 +378,8 @@ class PhraseCsvTestViewTests(TestCase):
 
     def test_post_accepts_blank_id_for_new_phrase(self):
         response = self.post_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,bonjour,English,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,bonjour,English,"[""hello""]"\n'
         )
 
         self.assertRedirects(
@@ -360,11 +388,82 @@ class PhraseCsvTestViewTests(TestCase):
             fetch_redirect_response=False,
         )
 
-    def test_post_reports_field_errors_without_key_or_type_errors(self):
+    def test_post_rejects_invalid_module_levels(self):
+        response = self.post_csv(
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',11,Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        section = next(
+            section
+            for section in response.context["error_sections"]
+            if section["title"] == "Module level column"
+        )
+        self.assertIn("level from 1 through 10", " ".join(section["messages"]))
+
+    def test_post_rejects_different_levels_for_the_same_module(self):
+        response = self.post_csv(
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',2,Basics,bonjour,French,"[""hello""]"\n'
+            ',3,Basics,salut,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "same module must use the same level")
+
+    def test_post_rejects_inconsistent_module_name_capitalization(self):
+        response = self.post_rows(
+            ("", "Books And Language", "bonjour", "French", ["hello"]),
+            ("", "Books and Language", "salut", "French", ["hi"]),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        section = next(
+            section
+            for section in response.context["error_sections"]
+            if section["title"] == "Module name column"
+        )
+        self.assertIn(
+            "Rows for the same module must use identical capitalization",
+            " ".join(section["messages"]),
+        )
+
+    def test_post_rejects_blank_module_level(self):
+        response = self.post_csv(
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',,Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "level from 1 through 10")
+
+    def test_post_rejects_csv_without_module_level_column(self):
         response = self.post_csv(
             "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            'not-an-id,,!,German,"""hello"""\n'
-            '999999,A very long module name,bonjour,English,"[]"\n'
+            ',Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "CSV header must be")
+        self.assertIn("CSV file", {
+            section["title"] for section in response.context["error_sections"]
+        })
+
+    def test_post_rejects_module_level_column_out_of_position(self):
+        response = self.post_csv(
+            "phrase_id,module_name,phrase,phrase_lang,translations,module_level\n"
+            ',Basics,bonjour,French,"[""hello""]",1\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "CSV header must be")
+
+    def test_post_reports_field_errors_without_key_or_type_errors(self):
+        response = self.post_csv(
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            'not-an-id,1,,!,German,"""hello"""\n'
+            '999999,1,A very long module name,bonjour,English,"[]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
@@ -385,8 +484,8 @@ class PhraseCsvTestViewTests(TestCase):
             module=module,
         )
         response = self.post_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,BONJOUR,English,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,BONJOUR,English,"[""hello""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
@@ -626,6 +725,52 @@ class PhraseCsvImportViewTests(TestCase):
             fetch_redirect_response=False,
         )
 
+    def test_post_does_not_update_when_module_level_is_missing_or_invalid(self):
+        module = Module.objects.create(name="Basics", level=1)
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        csv_files = (
+            (
+                "phrase_id,module_name,phrase,phrase_lang,translations\n"
+                f'{phrase.pk},Basics,Bonjour,French,"[""hello""]"\n'
+            ),
+            (
+                "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+                f'{phrase.pk},,Basics,Bonjour,French,"[""hello""]"\n'
+            ),
+            (
+                "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+                f'{phrase.pk},11,Basics,Bonjour,French,"[""hello""]"\n'
+            ),
+        )
+
+        for csv_content in csv_files:
+            with self.subTest(csv_content=csv_content):
+                self.set_delete_missing(False)
+                with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+                    csv_path = Path(csv_dir) / "phrases.csv"
+                    csv_path.write_text(csv_content, encoding="utf-8")
+                    with (
+                        patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                        patch("staff.views.settings.BASE_DIR", export_dir),
+                    ):
+                        response = self.client.post(
+                            reverse("staff:phrase_import"),
+                        )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(
+                    response,
+                    "staff/phrase_error_redirect.html",
+                )
+                phrase.refresh_from_db()
+                module.refresh_from_db()
+                self.assertEqual(phrase.phrase, "bonjour")
+                self.assertEqual(module.level, 1)
+
     def test_get_summarizes_added_edited_and_deleted_phrases(self):
         module = Module.objects.create(name="Basics")
         edited = Phrase.objects.create(
@@ -645,9 +790,9 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         response = self.get_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{edited.id},Greetings,Bonjour!,French,"[""hello"", ""salut""]"\n'
-            ',Basics,Nouveau,French,"[""welcome""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{edited.id},1,Greetings,Bonjour!,French,"[""hello"", ""salut""]"\n'
+            ',1,Basics,Nouveau,French,"[""welcome""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
@@ -664,6 +809,27 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertContains(response, "change phrase) -&gt; Bonjour!")
         self.assertContains(response, "Total changes made to phrase objects: 3")
 
+    def test_get_previews_module_level_changes(self):
+        module = Module.objects.create(name="Basics", level=1)
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+
+        response = self.get_csv(
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},4,Basics,bonjour,French,"[""hello""]"\n'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["modules_edited"], 1)
+        self.assertEqual(
+            response.context["module_level_changes"],
+            ["Basics: Basic (1) -> Easy (4)"],
+        )
+        self.assertContains(response, "Module levels that will be updated: 1")
+
     def test_get_summarizes_deleted_modules_separately(self):
         retained_module = Module.objects.create(name="Basics")
         deleted_module = Module.objects.create(name="Obsolete")
@@ -674,8 +840,8 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         response = self.get_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{phrase.id},Basics,bonjour,French,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},1,Basics,bonjour,French,"[""hello""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
@@ -702,8 +868,8 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         response = self.get_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{phrase.pk},Basics,bonjour,French,"[""hello""]"\n',
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},1,Basics,bonjour,French,"[""hello""]"\n',
             delete_missing=False,
         )
 
@@ -716,8 +882,8 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertContains(response, "Deletion disabled")
         self.assertContains(response, "will be retained")
 
-    def test_get_preserves_phrase_case_and_ignores_module_case_only_differences(self):
-        module = Module.objects.create(name="Basics")
+    def test_get_previews_case_only_module_name_changes(self):
+        module = Module.objects.create(name="Food And Care For All")
         phrase = Phrase.objects.create(
             language="French",
             phrase="Bonjour",
@@ -730,14 +896,23 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         response = self.get_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{phrase.id},BASICS,Bonjour,French,"[""Hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},1,Food and Care For All,Bonjour,French,"[""Hello""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["total_changes_to_phrases"], 0)
         self.assertEqual(response.context["phrases_edited"], 0)
-        self.assertContains(response, "Nothing to change")
+        self.assertEqual(
+            response.context["module_name_changes"],
+            ["Food And Care For All -> Food and Care For All"],
+        )
+        self.assertEqual(response.context["modules_edited"], 1)
+        self.assertContains(response, "Module names that will be updated: 1")
+        self.assertContains(
+            response,
+            "Food And Care For All -&gt; Food and Care For All",
+        )
 
     def test_get_maps_translations_to_their_own_phrases(self):
         module = Module.objects.create(name="Basics")
@@ -763,9 +938,9 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         response = self.get_csv(
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{first_phrase.pk},Basics,bonjour,French,"[""hello""]"\n'
-            f'{second_phrase.pk},Basics,merci,French,"[""thank you""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{first_phrase.pk},1,Basics,bonjour,French,"[""hello""]"\n'
+            f'{second_phrase.pk},1,Basics,merci,French,"[""thank you""]"\n'
         )
 
         self.assertEqual(response.status_code, 200)
@@ -775,10 +950,10 @@ class PhraseCsvImportViewTests(TestCase):
     def test_get_renders_redirect_notice_for_empty_or_invalid_csv(self):
         csv_files = (
             "",
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,bonjour,French,"{}"\n',
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            ',Basics,bonjour,French,"[]"\n',
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,bonjour,French,"{}"\n',
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            ',1,Basics,bonjour,French,"[]"\n',
         )
         for csv_content in csv_files:
             with self.subTest(csv_content=csv_content):
@@ -811,8 +986,8 @@ class PhraseCsvImportViewTests(TestCase):
             phrase=phrase,
         )
         csv_content = (
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{phrase.id},Basics,bonjour,French,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.id},1,Basics,bonjour,French,"[""hello""]"\n'
         )
 
         with TemporaryDirectory() as temp_dir:
@@ -870,9 +1045,9 @@ class PhraseCsvImportViewTests(TestCase):
         )
 
         csv_content = (
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{updated.id},Basics,Bonjour!,French,"[""Hello"", ""Salut""]"\n'
-            ',New Module,Nouveau,French,"[""Bienvenue""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{updated.id},4,Basics,Bonjour!,French,"[""Hello"", ""Salut""]"\n'
+            ',7,New Module,Nouveau,French,"[""Bienvenue""]"\n'
         )
         with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
             csv_path = Path(csv_dir) / "phrases.csv"
@@ -891,8 +1066,10 @@ class PhraseCsvImportViewTests(TestCase):
                 exported_rows = list(csv.DictReader(export))
 
         updated.refresh_from_db()
+        module.refresh_from_db()
         self.assertEqual(updated.phrase, "Bonjour!")
         self.assertEqual(updated.module, module)
+        self.assertEqual(module.level, 4)
         self.assertEqual(
             set(updated.phrase_translations.values_list("translation", flat=True)),
             {"Hello", "Salut"},
@@ -900,6 +1077,7 @@ class PhraseCsvImportViewTests(TestCase):
         self.assertFalse(Phrase.objects.filter(pk=deleted.pk).exists())
         self.assertFalse(Module.objects.filter(pk=old_module.pk).exists())
         self.assertTrue(Module.objects.filter(name="New Module").exists())
+        self.assertEqual(Module.objects.get(name="New Module").level, 7)
         new_phrase = Phrase.objects.get(phrase="Nouveau")
         self.assertEqual(new_phrase.module.name, "New Module")
         self.assertEqual(
@@ -913,10 +1091,22 @@ class PhraseCsvImportViewTests(TestCase):
             ).exists()
         )
         self.assertEqual(len(exported_rows), 2)
+        self.assertEqual(
+            list(exported_rows[0]),
+            [
+                "phrase_id",
+                "module_level",
+                "module_name",
+                "phrase",
+                "phrase_lang",
+                "translations",
+            ],
+        )
         exported_updated = next(
             row for row in exported_rows if row["phrase_id"] == str(updated.pk)
         )
         self.assertEqual(exported_updated["phrase"], "Bonjour!")
+        self.assertEqual(exported_updated["module_level"], "4")
         self.assertCountEqual(
             json.loads(exported_updated["translations"]),
             ["Hello", "Salut"],
@@ -925,10 +1115,50 @@ class PhraseCsvImportViewTests(TestCase):
             row for row in exported_rows if row["phrase_id"] == str(new_phrase.pk)
         )
         self.assertEqual(exported_new["module_name"], "New Module")
+        self.assertEqual(exported_new["module_level"], "7")
         self.assertEqual(exported_new["phrase"], "Nouveau")
         self.assertContains(response, "Phrases added: 1")
+        self.assertContains(response, "Modules updated: 1")
         self.assertContains(response, "Phrases deleted: 1")
         self.assertContains(response, "alert-success")
+
+    def test_post_updates_module_name_when_capitalization_changes(self):
+        self.set_delete_missing(False)
+        module = Module.objects.create(name="Food And Care For All", level=1)
+        phrase = Phrase.objects.create(
+            language="French",
+            phrase="bonjour",
+            module=module,
+        )
+        Translation.objects.create(
+            language="English",
+            translation="hello",
+            phrase=phrase,
+        )
+        csv_content = (
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},1,Food And Care for All,bonjour,French,"[""hello""]"\n'
+        )
+
+        with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
+            csv_path = Path(csv_dir) / "phrases.csv"
+            csv_path.write_text(csv_content, encoding="utf-8")
+            with (
+                patch("staff.views.PHRASE_CSV_PATH", str(csv_path)),
+                patch("staff.views.settings.BASE_DIR", export_dir),
+            ):
+                response = self.client.post(
+                    reverse("staff:phrase_import"),
+                    follow=True,
+                )
+
+        module.refresh_from_db()
+        phrase.refresh_from_db()
+        self.assertEqual(module.name, "Food And Care for All")
+        self.assertEqual(phrase.module_id, module.pk)
+        self.assertEqual(Module.objects.count(), 1)
+        self.assertContains(response, "Modules updated: 1")
+        self.assertContains(response, "Phrase modules edited: 0")
 
     def test_post_keeps_omitted_phrases_modules_and_related_content_when_unchecked(self):
         self.set_delete_missing(False)
@@ -959,8 +1189,8 @@ class PhraseCsvImportViewTests(TestCase):
             phrase=included_phrase,
         )
         csv_content = (
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{included_phrase.pk},Basics,bonjour,French,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{included_phrase.pk},1,Basics,bonjour,French,"[""hello""]"\n'
         )
 
         with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
@@ -1000,8 +1230,8 @@ class PhraseCsvImportViewTests(TestCase):
             phrase=phrase,
         )
         csv_content = (
-            "phrase_id,module_name,phrase,phrase_lang,translations\n"
-            f'{phrase.pk},Basics,bonjour,English,"[""hello""]"\n'
+            "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+            f'{phrase.pk},1,Basics,bonjour,English,"[""hello""]"\n'
         )
 
         with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
@@ -1044,8 +1274,8 @@ class PhraseCsvImportViewTests(TestCase):
         with TemporaryDirectory() as csv_dir, TemporaryDirectory() as export_dir:
             csv_path = Path(csv_dir) / "phrases.csv"
             csv_path.write_text(
-                "phrase_id,module_name,phrase,phrase_lang,translations\n"
-                ',Basics,bonjour,French,"[""hello""]"\n',
+                "phrase_id,module_level,module_name,phrase,phrase_lang,translations\n"
+                ',1,Basics,bonjour,French,"[""hello""]"\n',
                 encoding="utf-8",
             )
             with (

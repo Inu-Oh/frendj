@@ -3,23 +3,52 @@ import math
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
-from django.core.validators import MinLengthValidator
+from django.core.validators import (
+    MaxValueValidator,
+    MinLengthValidator,
+    MinValueValidator,
+)
 from django.db import models
 from django.db.models.functions import Lower
 
 
 class Module(models.Model):
+    LEVEL_CHOICES = [
+        (1, "Basic (1)"),
+        (2, "Basic (2)"),
+        (3, "Easy (3)"),
+        (4, "Easy (4)"),
+        (5, "Pro (5)"),
+        (6, "Pro (6)"),
+        (7, "Legend (7)"),
+        (8, "Legend (8)"),
+        (9, "Master (9)"),
+        (10, "Master (10)"),
+    ]
+
     name = models.CharField(
         unique=True,
         max_length=24,
         validators=[MinLengthValidator(3, "Name is too short")]
     )
+    level = models.IntegerField(
+        choices=LEVEL_CHOICES,
+        default=1,
+        validators=[
+            MinValueValidator(1, "Level must be at least 1"),
+            MaxValueValidator(10, "Level must be at most 10")
+        ]
+    )
 
     def is_valid_module(self):
-        return 3 <= len(self.name) <= 24
+        try:
+            self.full_clean()
+        except ValidationError:
+            return False
+        return True
 
     def __str__(self):
-        return self.name
+        return self.name + f' (Level {self.level})'
 
 
 class Phrase(models.Model):

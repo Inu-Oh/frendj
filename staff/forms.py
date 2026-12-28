@@ -21,11 +21,12 @@ class DistractorForm(forms.ModelForm):
 class ModuleForm(forms.ModelForm):
     class Meta:
         model = Module
-        fields = '__all__'
+        fields = ['name', 'level']
     
     def __init__(self, *args, **kwargs):
         super(ModuleForm, self).__init__(*args, **kwargs)
         self.fields['name'].label = "Module name "
+        self.fields['level'].label = "Difficulty level "
 
 
 class CreatePhraseForm(forms.ModelForm):

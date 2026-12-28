@@ -17,9 +17,9 @@ from .views import (
     eval_answer,
     feedback,
     get_distractors,
-    PLUS_2_XP,
-    PLUS_5_XP,
-    PLUS_9_XP,
+    SMALL_XP,
+    MEDIUM_XP,
+    LARGE_XP,
     QUIZ_LENGTH,
 )
 
@@ -478,9 +478,9 @@ class PracticeViewTests(TestCase):
         self.assertEqual(strength.views, 1)
         self.assertEqual(strength.scores, [eval_answer("Hello", "Hello")])
         self.assertEqual(strength.strength, 100)
-        self.assertEqual(self.profile.xp, PLUS_5_XP)
+        self.assertEqual(self.profile.xp, MEDIUM_XP)
         self.assertTrue(self.client.session["response_accuracy"])
-        self.assertEqual(self.client.session["xp_reward"], PLUS_5_XP)
+        self.assertEqual(self.client.session["xp_reward"], MEDIUM_XP)
         self.assertEqual(self.client.session["test_count"], 4)
         self.assertEqual(self.client.session["correct_count"], 3)
 
@@ -593,8 +593,8 @@ class TilePracticeViewTests(TestCase):
             fetch_redirect_response=False,
         )
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.xp, PLUS_2_XP)
-        self.assertEqual(self.client.session["xp_reward"], PLUS_2_XP)
+        self.assertEqual(self.profile.xp, SMALL_XP)
+        self.assertEqual(self.client.session["xp_reward"], SMALL_XP)
         self.assertEqual(self.client.session["view_name"], "frendj:tilepractice")
 
 
@@ -719,7 +719,7 @@ class ReviewViewTests(TestCase):
         self.assertEqual(strength.views, 1)
         self.assertEqual(strength.scores, [eval_answer("Hello", "Hello")])
         self.assertEqual(strength.strength, 100)
-        self.assertEqual(self.profile.xp, PLUS_5_XP)
+        self.assertEqual(self.profile.xp, MEDIUM_XP)
         self.assertTrue(self.client.session["response_accuracy"])
         self.assertEqual(self.client.session["test_count"], 2)
         self.assertEqual(self.client.session["correct_count"], 1)
@@ -821,10 +821,10 @@ class TileReviewViewTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(strength.views, 1)
         self.assertEqual(strength.strength, 100)
-        self.assertEqual(self.profile.xp, PLUS_2_XP)
+        self.assertEqual(self.profile.xp, SMALL_XP)
         self.assertTrue(self.client.session["response_accuracy"])
         self.assertEqual(self.client.session["view_name"], "frendj:tilereview")
-        self.assertEqual(self.client.session["xp_reward"], PLUS_2_XP)
+        self.assertEqual(self.client.session["xp_reward"], SMALL_XP)
         self.assertEqual(self.client.session["test_count"], 2)
         self.assertEqual(self.client.session["correct_count"], 1)
 
@@ -968,9 +968,9 @@ class AccentViewTests(TestCase):
         self.assertEqual(strength.views, 1)
         self.assertEqual(strength.scores, [eval_answer("C'est génial!", "C'est génial!")])
         self.assertEqual(strength.strength, 100)
-        self.assertEqual(self.profile.xp, PLUS_9_XP)
+        self.assertEqual(self.profile.xp, LARGE_XP)
         self.assertTrue(self.client.session["response_accuracy"])
-        self.assertEqual(self.client.session["xp_reward"], PLUS_9_XP)
+        self.assertEqual(self.client.session["xp_reward"], LARGE_XP)
         self.assertEqual(self.client.session["raw_answer"], "C'est génial!")
 
     def test_missing_punctuation_fails_without_awarding_xp(self):
@@ -1812,7 +1812,7 @@ class FeedbackViewTests(TestCase):
             "matched_translation": "Hello",
             "response_accuracy": True,
             "feedback_html": "<span>Correct</span>",
-            "xp_reward": PLUS_5_XP,
+            "xp_reward": MEDIUM_XP,
             "test_count": 5,
         }
         data.update(overrides)

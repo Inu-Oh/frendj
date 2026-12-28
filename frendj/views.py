@@ -500,7 +500,7 @@ class ModulesView(LoginRequiredMixin, ListView):
                 output_field=IntegerField(),
             ),
             has_unlearned_phrase=Exists(unlearned_phrases),
-        ).order_by('name')
+        ).order_by('level', 'name')
 
         if self.search:
             queryset = queryset.filter(

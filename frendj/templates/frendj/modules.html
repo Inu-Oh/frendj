@@ -31,7 +31,8 @@
             </div>
             <div class="container">
                 <div class="row pt-2">
-                    <div class="col-6 text-start fw-bold">Subject</div>
+                    <div class="col-4 text-start fw-bold">Subject</div>
+                    <div class="col-2 text-end fw-bold">Level</div>
                     {% if learned_phrase_count > 0 %}
                         <div class="col-2 text-end fw-bold">Strength</div>
                         <div class="col-2 text-end fw-bold">Progress</div>
@@ -51,8 +52,11 @@
                         class="btn btn-outline-dark my-2 w-100">
                         <div class="container">
                             <div class="row">
-                                <div class="col-6 text-start">
-                                    {{ module.name|title }}
+                                <div class="col-4 text-start">
+                                    {{ module.name }}
+                                </div>
+                                <div class="col-2 text-end">
+                                    {{ module.get_level_display|slice:":-4" }}
                                 </div>
                                 {% if module.learned_phrase_count > 0 %}
                                     {% if module.strength > 50 %}
@@ -82,8 +86,11 @@
                     <button class="btn btn-light my-2 disabled w-100" aria-disabled="true">
                         <div class="container">
                             <div class="row">
-                                <div class="col-6 text-start text-muted">
+                                <div class="col-4 text-start text-muted">
                                     {{ module.name|title }}
+                                </div>
+                                <div class="col-2 text-end text-muted">
+                                    {{ module.get_level_display }}
                                 </div>
                                 <div class="col-2 text-end text-muted">
                                     {{ module.strength }}%

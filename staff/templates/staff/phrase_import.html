@@ -26,13 +26,35 @@
             <div class="row p-3">
                 <div class="col-6">
                     <h5>Mass content update from CSV file</h5>
-                    {% if phrases_to_be_deleted %}
+                    {% if modules_to_be_added %}
                         <div class="w-100 py-3">
-                            <span class="text-danger fw-bolder">
-                                The following {{ deleted_phrase_count }} phrases will be deleted from the database:
+                            <span class="text-primary fw-bolder">
+                                The following {{ modules_added_count }} modules will be added:
                             </span>
-                            {% for phrase in phrases_to_be_deleted %}
-                                <p class="my-2">{{ forloop.counter }}. {{ phrase }}</p>
+                            {% for module in modules_to_be_added %}
+                                <p class="my-2">
+                                    {{ forloop.counter }}. {{ module.0 }} - {{ module.1 }}
+                                </p>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    {% if module_name_changes %}
+                        <div class="w-100 py-3">
+                            <span class="text-primary fw-bolder">
+                                The following {{ module_name_changes|length }} module names will be updated:
+                            </span>
+                            {% for change in module_name_changes %}
+                                <p class="my-2">{{ forloop.counter }}. {{ change }}</p>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    {% if module_level_changes %}
+                        <div class="w-100 py-3">
+                            <span class="text-primary fw-bolder">
+                                The following {{ module_level_changes|length }} module levels will be updated:
+                            </span>
+                            {% for change in module_level_changes %}
+                                <p class="my-2">{{ forloop.counter }}. {{ change }}</p>
                             {% endfor %}
                         </div>
                     {% endif %}
@@ -43,6 +65,16 @@
                             </span>
                             {% for module_name in modules_to_be_deleted %}
                                 <p class="my-2">{{ forloop.counter }}. {{ module_name }}</p>
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    {% if phrases_to_be_deleted %}
+                        <div class="w-100 py-3">
+                            <span class="text-danger fw-bolder">
+                                The following {{ deleted_phrase_count }} phrases will be deleted from the database:
+                            </span>
+                            {% for phrase in phrases_to_be_deleted %}
+                                <p class="my-2">{{ forloop.counter }}. {{ phrase }}</p>
                             {% endfor %}
                         </div>
                     {% endif %}
@@ -86,10 +118,13 @@
                         Phrases to be deleted: {{ deleted_phrase_count }}<br>
                         Phrases that will be edited: {{ phrases_edited }}<br>
                         Total changes made to phrase objects: {{ total_changes_to_phrases }}<br>
+                        Modules that will be added: {{ modules_added_count }}<br>
+                        Module names that will be updated: {{ module_name_changes|length }}<br>
+                        Module levels that will be updated: {{ module_level_changes|length }}<br>
                         Modules that will be deleted: {{ deleted_modules_count }}<br>
                         
                     </p>
-                    {% if total_changes_to_phrases > 0 or new_phrase_count > 0 or deleted_phrase_count > 0 or deleted_modules_count > 0 %}
+                    {% if total_changes_to_phrases > 0 or new_phrase_count > 0 or deleted_phrase_count > 0 or deleted_modules_count > 0 or modules_added_count > 0 or modules_edited > 0 %}
                         {% load crispy_forms_tags %}
                         <form action="" method="post" enctype="multipart/form-data"
                             class="csv-processing-form">

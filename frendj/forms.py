@@ -1,6 +1,16 @@
 from django import forms
 
-from .models import UserPhraseStrength
+from .models import Module, UserPhraseStrength
+
+
+class ModuleForm(forms.ModelForm):
+    class Meta:
+        model = Module
+        fields = ['name', 'level']
+        widgets = {
+            'name': forms.TextInput(attrs={'placeholder': 'Module Name'}),
+            'level': forms.Select(),
+        }
 
 
 class PhraseStrengthForm(forms.ModelForm):
