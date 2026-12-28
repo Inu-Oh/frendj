@@ -30,9 +30,9 @@ PASS_SCORE = 90
 MAX_ERRORS = 100
 
 # XP rewards
-PLUS_2_XP = 2
-PLUS_5_XP = 5
-PLUS_9_XP = 9
+SMALL_XP = 2
+MEDIUM_XP = 5
+LARGE_XP = 9
 
 # Quiz settings
 QUIZ_LENGTH = 12
@@ -44,6 +44,11 @@ RESET_SCORE = 0
 # Unassessed defaults
 UNASSESSED_ACCURACY = False
 UNASSESSED_SCORE = -1.0
+
+
+# Add spaces to camel case strings
+def add_spaces(name: str) -> str:
+    return re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', name)
 
 
 def clear_session_data(request, *previous_question_data) -> None:
@@ -60,12 +65,7 @@ def end_module(request, module: str, module_strength: int) -> HttpResponseRedire
 
 def end_quiz(request, quiz_name: str, correct_count: int) -> HttpResponseRedirect:
     request.session.pop('test_count', None)
-    # TODO - Revise how quiz name is passed to this function to eliminate need for conditional statements below
-    if quiz_name == 'TilePractice':
-        quiz_name = 'Tile Practice'
-    elif quiz_name == 'TileReview':
-        quiz_name = 'Tile Review'
-    msg = f'<h5 class="pb-3">{quiz_name} quiz done!</h5><p>You got '
+    msg = f'<h5 class="pb-3">{add_spaces(quiz_name)} quiz done!</h5><p>You got '
     msg += f'{correct_count} out of {QUIZ_LENGTH}.</p><p class="fs-4">Grade: '
     msg += f'{round( (correct_count / QUIZ_LENGTH) * 100 )}%'
     request.session['quiz_complete_msg'] = msg
@@ -551,7 +551,7 @@ class LearnView(LoginRequiredMixin, View):
     form_class = TestForm
     template_name = 'frendj/learn.html'
     view_name = 'frendj:learn'
-    success_xp_reward = PLUS_5_XP
+    success_xp_reward = MEDIUM_XP
     prev_card_sess_keys = [
         'user_phrase_strength_id',
         'phrase_id',
@@ -687,7 +687,7 @@ class TileLearnView(LearnView):
 
     template_name = 'frendj/tilelearn.html'
     view_name = 'frendj:tiles'
-    success_xp_reward = PLUS_2_XP
+    success_xp_reward = SMALL_XP
 
     def get_context_data(self, request, pk, *, user_phrase_strength=None, form=None):
         context = super().get_context_data(
@@ -716,7 +716,7 @@ class PracticeView(LoginRequiredMixin, TemplateView):
     form_class = TestForm
     template_name = 'frendj/practice.html'
     view_name = 'frendj:practice'
-    success_xp_reward = PLUS_5_XP
+    success_xp_reward = MEDIUM_XP
     prev_card_sess_keys = [
         'phrase_id',
         'response_accuracy',
@@ -758,7 +758,11 @@ class PracticeView(LoginRequiredMixin, TemplateView):
 
         # End exercise after test count reaches set quiz length or there's no learned phrase
         if test_count > QUIZ_LENGTH:
-            return end_quiz(request, self.__class__.__name__[:-4], correct_count)
+            return end_quiz(
+                request,
+                self.__class__.__name__[:-4],
+                correct_count
+            )
 
         if self.get_next_phrase_strength() is None:
             return redirect(reverse_lazy('frendj:home'))
@@ -835,7 +839,7 @@ class TilePracticeView(PracticeView):
 
     template_name = 'frendj/tilepractice.html'
     view_name = 'frendj:tilepractice'
-    success_xp_reward = PLUS_2_XP
+    success_xp_reward = SMALL_XP
 
     def get_context_data(self, user_phrase_strength=None, **kwargs):
         if user_phrase_strength is None:
@@ -885,6 +889,7 @@ class AccentView(LoginRequiredMixin, TemplateView):
     form_class = TestForm
     template_name = 'frendj/accent.html'
     view_name = 'frendj:accent'
+    success_xp_reward = LARGE_XP
     prev_card_sess_keys = [
         'user_phrase_strength_id',
         'phrase_id', 
@@ -1025,7 +1030,7 @@ class AccentView(LoginRequiredMixin, TemplateView):
             feedback_html = feedback(raw_answer, matched_translation)
             user_phrase_strength.record_score(best_score)
             if passed:
-                Profile.objects.filter(user=request.user).update(xp=F('xp') + PLUS_9_XP)
+                Profile.objects.filter(user=request.user).update(xp=F('xp') + self.success_xp_reward)
             user_phrase_strength.last_tested_at = timezone.now()
             user_phrase_strength.save()
 
@@ -1036,12 +1041,10 @@ class AccentView(LoginRequiredMixin, TemplateView):
             'raw_answer': raw_answer,
             'response_accuracy': passed,
             'feedback_html': feedback_html,
-            'xp_reward': PLUS_9_XP if passed else None,
+            'xp_reward': self.success_xp_reward if passed else None,
             'test_count': test_count,
             'matched_translation': matched_translation,
         })
-
-        # Redirect to feedback if post succeeds
         return redirect(reverse_lazy('frendj:feedback'))
 
 
