@@ -337,6 +337,9 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         module_name_blank_rows = []
         module_name_too_long_rows = []
         module_name_not_allowed_rows = []
+        module_level_invalid_rows = []
+        module_level_conflict_rows = []
+        module_name_case_conflict_rows = []
         phrase_blank_rows = []
         phrase_too_long_rows = []
         phrase_not_allowed_rows = []
@@ -347,13 +350,10 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
         translations_blank_rows = []
         translations_too_long_rows = []
         translations_duplicate_rows = []
-        module_level_invalid_rows = []
-        module_level_conflict_rows = []
-        module_levels_by_name = {}
-        module_name_case_conflict_rows = []
-        module_names_by_key = {}
 
         # Loop through CSV data to check each error type starting vith ID column
+        module_levels_by_name = {}
+        module_names_by_key = {}
         row = 1
         for item in data_list:
             row += 1
@@ -439,11 +439,10 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                         continue
                     duplicate_check.add(translation)
 
-
-
         # Track messages by category
         id_errors = []
         module_errors = []
+        module_level_errors = []
         phrase_errors = []
         translations_errors = []
         error_sections = []
@@ -467,7 +466,7 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                 'messages': id_errors,
             })
 
-        # Format message if module names are not entered correctly
+        # Format message if module names or levels are not entered correctly
         if module_name_blank_rows:
             module_errors.append(
                 "The following rows have blank values for module name: "
@@ -496,7 +495,6 @@ class PhraseCsvTestView(LoginRequiredMixin, StaffRequiredMixin, PermissionRequir
                 'title': "Module name column",
                 'messages': module_errors,
             })
-        module_level_errors = []
         if module_level_invalid_rows:
             module_level_errors.append(
                 "The following rows must contain a level from 1 through 10: "
